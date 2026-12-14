@@ -1,0 +1,123 @@
+import React, { useEffect, useState } from 'react';
+import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
+import { Modal, OwnerPicker, useBranches, fmtArea, go } from '../components.jsx';
+
+export default function Parcels({ isAdmin }) {
+  const branches = useBranches();
+  const [rows, setRows] = useState(null);
+  const [branchId, setBranchId] = useState('');
+  const [number, setNumber] = useState('');
+  const [status, setStatus] = useState('active');
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState('');
+
+  async function load() {
+    let q = supabase.from('parcels').select('*, branches(name)').order('branch_id').order('parcel_number').limit(500);
+    if (branchId) q = q.eq('branch_id', branchId);
+    if (number) q = q.eq('parcel_number', Number(number));
+    if (status) q = q.eq('status', status);
+    const { data, error } = await q;
+    setError(errMsg(error));
+    setRows(data || []);
+  }
+  useEffect(() => { load(); }, [branchId, number, status]);
+
+  return (
+    <section>
+      <div className="page-head">
+        <h2>القطع</h2>
+        {isAdmin && <button onClick={() => setAdding(true)}>+ تسجيل قطعة جديدة</button>}
+      </div>
+      <div className="filters">
+        <select value={branchId} onChange={e => setBranchId(e.target.value)}>
+          <option value="">كل الفروع</option>
+          {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <input type="number" placeholder="رقم القطعة" value={number} onChange={e => setNumber(e.target.value)} />
+        <select value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="">كل الحالات</option>
+          {Object.entries(PARCEL_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {rows === null ? <p className="muted">جارِ التحميل…</p> : rows.length === 0 ? <p className="muted">لا توجد قطع مطابقة.</p> : (
+        <table>
+          <thead><tr><th>الفرع</th><th>رقم القطعة</th><th>المساحة</th><th>الحالة</th><th>أصلها</th></tr></thead>
+          <tbody>
+            {rows.map(p => (
+              <tr key={p.id} className="clickable" onClick={() => go('parcels/' + p.id)}>
+                <td>{p.branches?.name}</td>
+                <td>{p.parcel_number}</td>
+                <td>{fmtArea(p.area_feddan)}</td>
+                <td><span className={'status ' + p.status}>{PARCEL_STATUS[p.status] || p.status}</span></td>
+                <td className="muted small">{p.parent_id ? 'ناتجة عن تقسيم' : 'أصلية'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {adding && <NewParcel branches={branches} onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); go('parcels/' + id); }} />}
+    </section>
+  );
+}
+
+function NewParcel({ branches, onClose, onDone }) {
+  const [branchId, setBranchId] = useState(branches[0]?.id || '');
+  const [number, setNumber] = useState('');
+  const [area, setArea] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [owners, setOwners] = useState([{ owner: null, area: '' }]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const total = owners.reduce((s, o) => s + (Number(o.area) || 0), 0);
+
+  async function save(e) {
+    e.preventDefault();
+    setError('');
+    if (owners.some(o => !o.owner)) return setError('اختر المالك لكل سطر');
+    if (Math.abs(total - Number(area)) > 1e-6) return setError(`مجموع حصص الملاك (${total}) لا يساوي مساحة القطعة (${area})`);
+    setBusy(true);
+    const { data: exists } = await supabase.from('parcels').select('id').eq('branch_id', branchId).eq('parcel_number', Number(number)).limit(1);
+    if (exists?.length) { setBusy(false); return setError('توجد قطعة بنفس الرقم في هذا الفرع'); }
+
+    const id = crypto.randomUUID();
+    const txId = crypto.randomUUID();
+    let r = await supabase.from('parcels').insert({ id, root_id: id, branch_id: Number(branchId), parcel_number: Number(number), area_feddan: Number(area), status: 'active' });
+    if (!r.error) r = await supabase.from('transactions').insert({ id: txId, parcel_id: id, type: 'تسجيل أولي', transaction_date: date });
+    if (!r.error) r = await supabase.from('transaction_parties').insert(owners.map(o => ({ transaction_id: txId, owner_id: o.owner.id, role: 'مالك', area_feddan: Number(o.area) })));
+    setBusy(false);
+    if (r.error) return setError(errMsg(r.error));
+    onDone(id);
+  }
+
+  return (
+    <Modal title="تسجيل قطعة جديدة" onClose={onClose}>
+      <form onSubmit={save}>
+        <div className="grid2">
+          <label>الفرع
+            <select value={branchId} onChange={e => setBranchId(e.target.value)} required>
+              {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </label>
+          <label>رقم القطعة<input type="number" value={number} onChange={e => setNumber(e.target.value)} required /></label>
+          <label>المساحة (فدان)<input type="number" step="any" min="0" value={area} onChange={e => setArea(e.target.value)} required /></label>
+          <label>تاريخ التسجيل<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
+        </div>
+        <h4>الملاك</h4>
+        {owners.map((o, i) => (
+          <div className="party-row" key={i}>
+            <OwnerPicker value={o.owner} onChange={(v) => setOwners(owners.map((x, j) => j === i ? { ...x, owner: v } : x))} />
+            <input type="number" step="any" min="0" placeholder="الحصة (فدان)" value={o.area}
+              onChange={e => setOwners(owners.map((x, j) => j === i ? { ...x, area: e.target.value } : x))} required />
+            {owners.length > 1 && <button type="button" className="ghost small" onClick={() => setOwners(owners.filter((_, j) => j !== i))}>حذف</button>}
+          </div>
+        ))}
+        <button type="button" className="ghost small" onClick={() => setOwners([...owners, { owner: null, area: '' }])}>+ مالك آخر</button>
+        <p className="muted small">مجموع الحصص: {total} من {area || 0} فدان</p>
+        {error && <div className="error">{error}</div>}
+        <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ'}</button></div>
+      </form>
+    </Modal>
+  );
+}

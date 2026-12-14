@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.DS_Store
+server/uploads/*
+!server/uploads/.gitkeep
+server/data/*.db
+.kilo/
+dist/
+build/
+.next/
+_to_delete/
