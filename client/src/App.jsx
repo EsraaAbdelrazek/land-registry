@@ -12,8 +12,9 @@ import Search from './pages/Search.jsx';
 import Reports from './pages/Reports.jsx';
 import PrintParcel from './pages/PrintParcel.jsx';
 
-// Read at page load, before Supabase consumes the tokens in the reset-password link
-const OPENED_FROM_RESET_LINK = /(^|[#&])type=recovery(&|$)/.test(window.location.hash);
+// Read at page load, before Supabase consumes the tokens in an email link
+// (password reset or admin invitation)
+const EMAIL_LINK = (window.location.hash.match(/(?:^|[#&])type=(recovery|invite)(?:&|$)/) || [])[1] || null;
 
 function useHashRoute() {
   const read = () => (window.location.hash.replace(/^#\/?/, '') || 'parcels').split('/').map(decodeURIComponent);
@@ -31,7 +32,7 @@ function SearchBox({ initial }) {
   useEffect(() => { setQ(initial || ''); }, [initial]);
   return (
     <form className="topsearch" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go('search/' + encodeURIComponent(q.trim())); }}>
-      <input value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث: اسم، رقم قومي، رقم قطعة، رقم عقد…" aria-label="بحث" />
+      <input value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث: اسم، رقم قطعة، رقم عقد…" aria-label="بحث" />
     </form>
   );
 }
@@ -39,13 +40,14 @@ function SearchBox({ initial }) {
 export default function App() {
   const [session, setSession] = useState(undefined);
   const [profile, setProfile] = useState(null);
-  const [recovery, setRecovery] = useState(OPENED_FROM_RESET_LINK);
+  const [passwordScreen, setPasswordScreen] = useState(EMAIL_LINK); // 'recovery' | 'invite' | 'change' | null
+  const [showLogin, setShowLogin] = useState(false);
   const route = useHashRoute();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      if (event === 'PASSWORD_RECOVERY') setPasswordScreen('recovery');
       setSession(s);
     });
     return () => sub.subscription.unsubscribe();
@@ -53,56 +55,61 @@ export default function App() {
 
   useEffect(() => {
     if (!session) { setProfile(null); return; }
+    setShowLogin(false);
     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
       .then(({ data }) => setProfile(data || { role: null, email: session.user.email }));
   }, [session]);
 
   if (session === undefined) return <div className="center muted">جارِ التحميل…</div>;
-  if (recovery && session) return <ResetPassword onDone={() => { setRecovery(false); window.location.hash = '/parcels'; }} />;
-  if (!session) return <Login />;
-  if (!profile) return <div className="center muted">جارِ التحميل…</div>;
+  if (passwordScreen && session) {
+    return <ResetPassword mode={passwordScreen} onDone={() => { setPasswordScreen(null); window.location.hash = '/parcels'; }} />;
+  }
+  if (showLogin && !session) return <Login onCancel={() => setShowLogin(false)} />;
+  if (session && !profile) return <div className="center muted">جارِ التحميل…</div>;
 
   const signOut = () => supabase.auth.signOut();
+  const role = session ? profile.role : 'guest';
 
-  if (!profile.role) {
+  if (session && !role) {
     return (
       <div className="center">
         <div className="card narrow">
-          <h2>في انتظار الموافقة</h2>
-          <p>تم إنشاء حسابك (<b>{profile.email}</b>) بنجاح، لكن لم يتم منحك صلاحية بعد.</p>
-          <p className="muted">اطلب من مسؤول النظام تفعيل حسابك، ثم أعد تحميل الصفحة.</p>
+          <h2>الحساب غير مفعّل</h2>
+          <p>حسابك (<b>{profile.email}</b>) ليست له صلاحية بعد.</p>
+          <p className="muted">اطلب من مسؤول النظام تفعيله، أو تصفّح السجل كزائر.</p>
           <div className="row">
             <button onClick={() => window.location.reload()}>إعادة التحميل</button>
-            <button className="ghost" onClick={signOut}>تسجيل الخروج</button>
+            <button className="ghost" onClick={signOut}>تصفّح كزائر</button>
           </div>
         </div>
       </div>
     );
   }
 
-  const isAdmin = profile.role === 'admin';
+  const isAdmin = role === 'admin';
+  const staff = role === 'admin' || role === 'retriever'; // may see national IDs, phones, addresses
   const [page, id] = route;
 
   // Printable statement has no app chrome
-  if (page === 'print' && id) return <PrintParcel id={id} profile={profile} />;
+  if (page === 'print' && id) return <PrintParcel id={id} staff={staff} printedBy={session ? (profile.full_name || profile.email) : 'زائر'} />;
 
   const tabs = [
     ['parcels', 'القطع'],
     ['owners', 'الملاك'],
     ['branches', 'الفروع'],
     ['reports', 'التقارير'],
-    ...(isAdmin ? [['users', 'المستخدمون']] : []),
+    ...(isAdmin ? [['users', 'المسؤولون']] : []),
   ];
 
   let view;
-  if (page === 'parcels' && id) view = <ParcelDetail id={id} isAdmin={isAdmin} />;
-  else if (page === 'owners' && id) view = <OwnerDetail id={id} isAdmin={isAdmin} />;
-  else if (page === 'owners') view = <Owners isAdmin={isAdmin} />;
+  if (page === 'parcels' && id) view = <ParcelDetail id={id} isAdmin={isAdmin} staff={staff} />;
+  else if (page === 'owners' && id) view = <OwnerDetail id={id} isAdmin={isAdmin} staff={staff} />;
+  else if (page === 'owners') view = <Owners isAdmin={isAdmin} staff={staff} />;
   else if (page === 'branches') view = <Branches isAdmin={isAdmin} />;
-  else if (page === 'reports') view = <Reports />;
+  else if (page === 'reports') view = <Reports staff={staff} />;
   else if (page === 'search') view = <Search q={id || ''} />;
   else if (page === 'users' && isAdmin) view = <Users me={profile} />;
-  else view = <Parcels isAdmin={isAdmin} />;
+  else view = <Parcels isAdmin={isAdmin} staff={staff} />;
 
   return (
     <div className="app">
@@ -115,9 +122,15 @@ export default function App() {
         </nav>
         <SearchBox initial={page === 'search' ? id : ''} />
         <div className="who">
-          <span className={'badge ' + profile.role}>{isAdmin ? 'مسؤول' : 'مستعلم'}</span>
-          <span className="muted small">{profile.email}</span>
-          <button className="ghost small" onClick={signOut}>خروج</button>
+          {session ? <>
+            <span className={'badge ' + role}>{isAdmin ? 'مسؤول' : 'مستعلم'}</span>
+            <span className="muted small">{profile.email}</span>
+            <button className="ghost small" onClick={() => setPasswordScreen('change')}>تغيير كلمة المرور</button>
+            <button className="ghost small" onClick={signOut}>خروج</button>
+          </> : <>
+            <span className="badge">زائر</span>
+            <button className="ghost small" onClick={() => setShowLogin(true)}>دخول المسؤولين</button>
+          </>}
         </div>
       </header>
       <main>{view}</main>

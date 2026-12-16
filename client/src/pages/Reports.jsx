@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { fmtArea, go, exportExcel, exportSheets, toSheet, ExportButton, todayStamp } from '../components.jsx';
+import { fmtArea, go, exportExcel, exportSheets, toSheet, ExportButton, todayStamp, nationalIdMap } from '../components.jsx';
 
 const num = (n) => Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 4 });
 
-export default function Reports() {
+export default function Reports({ staff }) {
   const [r, setR] = useState(null);
   const [error, setError] = useState('');
 
@@ -39,7 +39,6 @@ export default function Reports() {
       ], 'التصرفات الشهرية'),
       sheet(r.top_holders, [
         { header: 'الاسم', value: x => x.full_name, width: 28 },
-        { header: 'الرقم القومي', value: x => x.national_id, width: 18 },
         { header: 'عدد القطع', value: x => Number(x.parcels), type: Number },
         { header: 'إجمالي الحيازة (فدان)', value: x => Number(x.area), type: Number, width: 20 },
       ], 'أكبر الحائزين'),
@@ -55,12 +54,13 @@ export default function Reports() {
     const { data, error } = await supabase.from('current_holdings').select('*').eq('status', 'active')
       .order('branch_id').order('parcel_number');
     if (error) throw error;
+    const ids = staff ? await nationalIdMap(data.map(x => x.owner_id)) : {};
     await exportExcel(`الحيازات-الحالية-${todayStamp()}.xlsx`, 'الحيازات الحالية', data, [
       { header: 'الفرع', value: x => x.branch_name, width: 14 },
       { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number, width: 12 },
       { header: 'مساحة القطعة', value: x => Number(x.parcel_area), type: Number, width: 14 },
       { header: 'الحائز', value: x => x.full_name || '', width: 28 },
-      { header: 'الرقم القومي', value: x => x.national_id || '', width: 18 },
+      ...(staff ? [{ header: 'الرقم القومي', value: x => ids[x.owner_id] || '', width: 18 }] : []),
       { header: 'الصفة', value: x => x.role || '', width: 12 },
       { header: 'الحصة (فدان)', value: x => x.share_feddan == null ? null : Number(x.share_feddan), type: Number, width: 14 },
       { header: 'آخر تصرف', value: x => x.last_tx_type || '', width: 14 },
@@ -114,10 +114,10 @@ export default function Reports() {
       <h3>أكبر الحائزين حالياً</h3>
       {r.top_holders.length === 0 ? <p className="muted">لا توجد حيازات مسجّلة.</p> : (
         <table>
-          <thead><tr><th>م</th><th>الاسم</th><th>الرقم القومي</th><th>عدد القطع</th><th>إجمالي الحيازة</th></tr></thead>
+          <thead><tr><th>م</th><th>الاسم</th><th>عدد القطع</th><th>إجمالي الحيازة</th></tr></thead>
           <tbody>{r.top_holders.map((h, i) => (
             <tr key={h.owner_id} className="clickable" onClick={() => go('owners/' + h.owner_id)}>
-              <td>{i + 1}</td><td>{h.full_name}</td><td>{h.national_id}</td><td>{num(h.parcels)}</td><td>{fmtArea(h.area)}</td>
+              <td>{i + 1}</td><td>{h.full_name}</td><td>{num(h.parcels)}</td><td>{fmtArea(h.area)}</td>
             </tr>))}
           </tbody>
         </table>

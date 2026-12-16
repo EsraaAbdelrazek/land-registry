@@ -35,7 +35,7 @@ export default function Search({ q }) {
       {rows === null ? <p className="muted">جارِ البحث…</p> : rows.length === 0 ? (
         <div className="card">
           <p>لا توجد نتائج.</p>
-          <p className="muted small">جرّب جزءاً من الاسم، أو الرقم القومي كاملاً، أو رقم القطعة فقط، أو اسم الفرع مع رقم القطعة (مثل «فرع 2 45»).</p>
+          <p className="muted small">جرّب جزءاً من الاسم، أو رقم القطعة فقط، أو اسم الفرع مع رقم القطعة (مثل «فرع 2 45»).</p>
         </div>
       ) : GROUPS.map(([kind, label]) => {
         const g = rows.filter(r => r.kind === kind);

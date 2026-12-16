@@ -3,7 +3,7 @@ import { supabase, errMsg } from '../supabase.js';
 import { fmtArea, fmtDate } from '../components.jsx';
 import { OwnerForm } from './Owners.jsx';
 
-export default function OwnerDetail({ id, isAdmin }) {
+export default function OwnerDetail({ id, isAdmin, staff }) {
   const [owner, setOwner] = useState(null);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
@@ -11,7 +11,7 @@ export default function OwnerDetail({ id, isAdmin }) {
   const [holdings, setHoldings] = useState([]);
 
   async function load() {
-    const { data: o, error } = await supabase.from('owners').select('*').eq('id', id).maybeSingle();
+    const { data: o, error } = await supabase.from('owners').select(staff ? '*' : 'id, full_name').eq('id', id).maybeSingle();
     if (error || !o) { setError(error ? errMsg(error) : 'المالك غير موجود'); return; }
     setOwner(o);
     const { data } = await supabase.from('transaction_parties')
@@ -33,11 +33,11 @@ export default function OwnerDetail({ id, isAdmin }) {
         <h2>{owner.full_name}</h2>
         {isAdmin && <button className="ghost" onClick={() => setEditing(true)}>تعديل البيانات</button>}
       </div>
-      <div className="cards">
+      {staff && <div className="cards">
         <div className="card"><div className="label">الرقم القومي</div><div className="value">{owner.national_id}</div></div>
         <div className="card"><div className="label">الهاتف</div><div className="value" dir="ltr">{owner.phone || '—'}</div></div>
         <div className="card"><div className="label">العنوان</div><div className="value">{owner.address || '—'}</div></div>
-      </div>
+      </div>}
       <h3>الحيازات الحالية <span className="muted small">({holdings.length} قطعة — {fmtArea(holdings.reduce((s, h) => s + Number(h.share_feddan || 0), 0))})</span></h3>
       {holdings.length === 0 ? <p className="muted">لا يحوز حالياً أي قطعة سارية.</p> : (
         <table>

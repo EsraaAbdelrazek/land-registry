@@ -7,11 +7,11 @@ const resetMsg = (error) => {
   return errMsg(error);
 };
 
-export default function Login() {
-  const [mode, setMode] = useState('login'); // login | signup | forgot
+/** Admin login. Accounts are created by an existing admin (invitation), not by public sign-up. */
+export default function Login({ onCancel }) {
+  const [mode, setMode] = useState('login'); // login | forgot
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -24,13 +24,6 @@ export default function Login() {
     if (mode === 'login') {
       const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) setError(errMsg(error));
-    } else if (mode === 'signup') {
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(), password,
-        options: { data: { full_name: fullName }, emailRedirectTo: window.location.origin },
-      });
-      if (error) setError(errMsg(error));
-      else if (!data.session) setInfo('تم إنشاء الحساب. افتح رسالة التأكيد في بريدك الإلكتروني، ثم سجّل الدخول.');
     } else {
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
       if (error) setError(resetMsg(error));
@@ -39,27 +32,18 @@ export default function Login() {
     setBusy(false);
   }
 
-  const titles = { login: 'تسجيل الدخول', signup: 'إنشاء حساب جديد', forgot: 'استعادة كلمة المرور' };
-  const buttons = { login: 'دخول', signup: 'إنشاء الحساب', forgot: 'إرسال رابط إعادة التعيين' };
-
   return (
     <div className="center">
       <form className="card narrow" onSubmit={submit}>
         <h1 className="title">سجل الأراضي الزراعية</h1>
-        <h2>{titles[mode]}</h2>
+        <h2>{mode === 'login' ? 'دخول المسؤولين' : 'استعادة كلمة المرور'}</h2>
         {mode === 'forgot' && <p className="muted small">اكتب بريدك الإلكتروني وسنرسل لك رابطاً لتعيين كلمة مرور جديدة.</p>}
-        {mode === 'signup' && (
-          <label>الاسم بالكامل
-            <input value={fullName} onChange={e => setFullName(e.target.value)} required />
-          </label>
-        )}
         <label>البريد الإلكتروني
           <input type="email" dir="ltr" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="email" />
         </label>
-        {mode !== 'forgot' && (
+        {mode === 'login' && (
           <label>كلمة المرور
-            <input type="password" dir="ltr" value={password} onChange={e => setPassword(e.target.value)} required minLength={6}
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+            <input type="password" dir="ltr" value={password} onChange={e => setPassword(e.target.value)} required minLength={6} autoComplete="current-password" />
           </label>
         )}
         {mode === 'login' && (
@@ -67,25 +51,25 @@ export default function Login() {
         )}
         {error && <div className="error">{error}</div>}
         {info && <div className="info">{info}</div>}
-        <button disabled={busy}>{busy ? '…' : buttons[mode]}</button>
-        <p className="muted small">
-          {mode === 'login' ? <>ليس لديك حساب؟ <a href="#" onClick={e => { e.preventDefault(); switchTo('signup'); }}>إنشاء حساب</a></>
-            : <a href="#" onClick={e => { e.preventDefault(); switchTo('login'); }}>العودة إلى تسجيل الدخول</a>}
-        </p>
-        {mode === 'login' && <p className="muted small">إذا ظهرت رسالة أن كلمة المرور غير صحيحة، تأكد أن لوحة المفاتيح على اللغة الإنجليزية.</p>}
-        {mode === 'signup' && <p className="muted small">الحسابات الجديدة تحتاج موافقة المسؤول قبل الاطلاع على البيانات.</p>}
+        <button disabled={busy}>{busy ? '…' : mode === 'login' ? 'دخول' : 'إرسال رابط إعادة التعيين'}</button>
+        {mode === 'forgot' && <a href="#" className="small" onClick={e => { e.preventDefault(); switchTo('login'); }}>العودة إلى تسجيل الدخول</a>}
+        <a href="#" className="small" onClick={e => { e.preventDefault(); onCancel?.(); }}>→ العودة لتصفّح السجل كزائر</a>
+        {mode === 'login' && <p className="muted small">حسابات المسؤولين يُنشئها مسؤول حالي من داخل السجل. إذا ظهرت رسالة أن كلمة المرور غير صحيحة، تأكد أن لوحة المفاتيح على اللغة الإنجليزية.</p>}
       </form>
     </div>
   );
 }
 
-/** Shown after the user opens the password-reset link from their email. */
-export function ResetPassword({ onDone }) {
+/** Set a password: after a reset link, an invitation link, or from the "change password" button. */
+export function ResetPassword({ mode = 'recovery', onDone }) {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+
+  const title = mode === 'invite' ? 'مرحباً بك — عيّن كلمة المرور لحسابك'
+    : mode === 'change' ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور جديدة';
 
   async function submit(e) {
     e.preventDefault();
@@ -103,9 +87,9 @@ export function ResetPassword({ onDone }) {
     <div className="center">
       <form className="card narrow" onSubmit={submit}>
         <h1 className="title">سجل الأراضي الزراعية</h1>
-        <h2>تعيين كلمة مرور جديدة</h2>
+        <h2>{title}</h2>
         {done ? <>
-          <div className="info">تم تغيير كلمة المرور بنجاح.</div>
+          <div className="info">تم حفظ كلمة المرور بنجاح.</div>
           <button type="button" onClick={onDone}>متابعة إلى السجل</button>
         </> : <>
           <label>كلمة المرور الجديدة
@@ -117,6 +101,7 @@ export function ResetPassword({ onDone }) {
           <p className="muted small">تأكد أن لوحة المفاتيح على اللغة الإنجليزية، واحفظ كلمة المرور في مكان آمن.</p>
           {error && <div className="error">{error}</div>}
           <button disabled={busy}>{busy ? '…' : 'حفظ كلمة المرور'}</button>
+          {mode === 'change' && <button type="button" className="ghost" onClick={onDone}>إلغاء</button>}
         </>}
       </form>
     </div>

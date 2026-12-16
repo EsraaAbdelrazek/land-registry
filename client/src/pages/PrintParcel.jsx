@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
 import { fmtArea, fmtDate, holdersAt } from '../components.jsx';
 
-export default function PrintParcel({ id, profile }) {
+export default function PrintParcel({ id, staff, printedBy }) {
   const [parcel, setParcel] = useState(null);
   const [txs, setTxs] = useState([]);
   const [parent, setParent] = useState(null);
@@ -16,7 +16,7 @@ export default function PrintParcel({ id, profile }) {
       setParcel(p);
       const [{ data: t }, par] = await Promise.all([
         supabase.from('transactions')
-          .select('*, transaction_parties(*, owners(full_name, national_id)), contracts(*)')
+          .select(`*, transaction_parties(*, owners(${staff ? 'full_name, national_id' : 'full_name'})), contracts(*)`)
           .eq('parcel_id', id).order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
         p.parent_id ? supabase.from('parcels').select('parcel_number').eq('id', p.parent_id).maybeSingle() : Promise.resolve({ data: null }),
       ]);
@@ -63,9 +63,9 @@ export default function PrintParcel({ id, profile }) {
       <h2>ثانياً: الحائزون الحاليون</h2>
       {holders.length === 0 ? <p>لا يوجد حائزون مسجّلون.</p> : (
         <table>
-          <thead><tr><th>م</th><th>الاسم</th><th>الرقم القومي</th><th>الصفة</th><th>الحصة</th></tr></thead>
+          <thead><tr><th>م</th><th>الاسم</th>{staff && <th>الرقم القومي</th>}<th>الصفة</th><th>الحصة</th></tr></thead>
           <tbody>{holders.map((h, i) => (
-            <tr key={h.id}><td>{i + 1}</td><td>{h.owners?.full_name}</td><td>{h.owners?.national_id}</td><td>{h.role}</td><td>{fmtArea(h.area_feddan)}</td></tr>
+            <tr key={h.id}><td>{i + 1}</td><td>{h.owners?.full_name}</td>{staff && <td>{h.owners?.national_id}</td>}<td>{h.role}</td><td>{fmtArea(h.area_feddan)}</td></tr>
           ))}</tbody>
         </table>
       )}
@@ -93,7 +93,7 @@ export default function PrintParcel({ id, profile }) {
       <footer className="print-foot">
         <p><b>تنبيه:</b> هذا البيان مستخرج من سجل داخلي للاستخدام الإداري، وليس مستنداً رسمياً لإثبات الملكية. المرجع في إثبات الملكية هو الشهر العقاري.</p>
         <div className="row spread">
-          <span>استخرجه: {profile.full_name || profile.email}</span>
+          <span>استخرجه: {printedBy}</span>
           <span>التوقيع: ....................</span>
           <span>الختم</span>
         </div>

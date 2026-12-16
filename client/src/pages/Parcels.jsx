@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp } from '../components.jsx';
+import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp, nationalIdMap } from '../components.jsx';
 
-export default function Parcels({ isAdmin }) {
+export default function Parcels({ isAdmin, staff }) {
   const branches = useBranches();
   const [rows, setRows] = useState(null);
   const [branchId, setBranchId] = useState('');
@@ -29,13 +29,14 @@ export default function Parcels({ isAdmin }) {
     if (status) q = q.eq('status', status);
     const { data, error } = await q;
     if (error) throw error;
+    const ids = staff ? await nationalIdMap(data.map(x => x.owner_id)) : {};
     await exportExcel(`القطع-${todayStamp()}.xlsx`, 'القطع', data, [
       { header: 'الفرع', value: x => x.branch_name, width: 14 },
       { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number, width: 12 },
       { header: 'المساحة (فدان)', value: x => Number(x.parcel_area), type: Number, width: 14 },
       { header: 'الحالة', value: x => PARCEL_STATUS[x.status] || x.status, width: 10 },
       { header: 'الحائز', value: x => x.full_name || '', width: 28 },
-      { header: 'الرقم القومي', value: x => x.national_id || '', width: 18 },
+      ...(staff ? [{ header: 'الرقم القومي', value: x => ids[x.owner_id] || '', width: 18 }] : []),
       { header: 'الصفة', value: x => x.role || '', width: 12 },
       { header: 'الحصة (فدان)', value: x => x.share_feddan == null ? null : Number(x.share_feddan), type: Number, width: 14 },
       { header: 'آخر تصرف', value: x => x.last_tx_type || '', width: 14 },

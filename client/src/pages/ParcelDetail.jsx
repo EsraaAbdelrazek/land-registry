@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, TX_TYPES, PARTY_ROLES, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
 import { Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton } from '../components.jsx';
 
-export default function ParcelDetail({ id, isAdmin }) {
+export default function ParcelDetail({ id, isAdmin, staff }) {
   const [parcel, setParcel] = useState(null);
   const [txs, setTxs] = useState([]);
   const [children, setChildren] = useState([]);
@@ -19,7 +19,7 @@ export default function ParcelDetail({ id, isAdmin }) {
     const rootId = p.root_id || p.id;
     const [{ data: t }, { data: c }, par, { data: fam }] = await Promise.all([
       supabase.from('transactions')
-        .select('*, transaction_parties(*, owners(id, full_name, national_id)), contracts(*)')
+        .select(`*, transaction_parties(*, owners(${staff ? 'id, full_name, national_id' : 'id, full_name'})), contracts(*)`)
         .eq('parcel_id', id).order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
       supabase.from('parcels').select('*').eq('parent_id', id).order('parcel_number'),
       p.parent_id ? supabase.from('parcels').select('id, parcel_number').eq('id', p.parent_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -42,7 +42,7 @@ export default function ParcelDetail({ id, isAdmin }) {
       { header: 'التاريخ', value: r => r.t.transaction_date, width: 12 },
       { header: 'نوع التصرف', value: r => r.t.type, width: 14 },
       { header: 'الاسم', value: r => r.x?.owners?.full_name || '', width: 28 },
-      { header: 'الرقم القومي', value: r => r.x?.owners?.national_id || '', width: 18 },
+      ...(staff ? [{ header: 'الرقم القومي', value: r => r.x?.owners?.national_id || '', width: 18 }] : []),
       { header: 'الصفة', value: r => r.x?.role || '', width: 12 },
       { header: 'المساحة (فدان)', value: r => r.x ? Number(r.x.area_feddan) : null, type: Number, width: 14 },
       { header: 'ملاحظات', value: r => r.t.notes || '', width: 40 },
@@ -86,10 +86,10 @@ export default function ParcelDetail({ id, isAdmin }) {
       <h3>الحائزون الحاليون</h3>
       {holders.length === 0 ? <p className="muted">لا يوجد حائزون مسجّلون.</p> : (
         <table>
-          <thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الصفة</th><th>الحصة</th></tr></thead>
+          <thead><tr><th>الاسم</th>{staff && <th>الرقم القومي</th>}<th>الصفة</th><th>الحصة</th></tr></thead>
           <tbody>{holders.map(h => (
             <tr key={h.id} className="clickable" onClick={() => go('owners/' + h.owner_id)}>
-              <td>{h.owners?.full_name}</td><td>{h.owners?.national_id}</td><td>{h.role}</td><td>{fmtArea(h.area_feddan)}</td>
+              <td>{h.owners?.full_name}</td>{staff && <td>{h.owners?.national_id}</td>}<td>{h.role}</td><td>{fmtArea(h.area_feddan)}</td>
             </tr>))}
           </tbody>
         </table>

@@ -110,3 +110,15 @@ export function holdersAt(txs, date, holderRoles) {
   const tx = txs.find(t => !date || t.transaction_date <= date);
   return { tx, holders: tx ? tx.transaction_parties.filter(x => holderRoles.includes(x.role)) : [] };
 }
+
+/** owner_id -> national_id, for logged-in staff only (guests cannot read that column). */
+export async function nationalIdMap(ownerIds) {
+  const ids = [...new Set(ownerIds.filter(Boolean))];
+  const map = {};
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase.from('owners').select('id, national_id').in('id', ids.slice(i, i + 200));
+    if (error) throw error;
+    (data || []).forEach(o => { map[o.id] = o.national_id; });
+  }
+  return map;
+}

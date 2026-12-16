@@ -4,7 +4,7 @@ import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea } from '../co
 
 const sum = (arr) => arr.reduce((s, h) => s + Number(h.share_feddan || 0), 0);
 
-export default function Owners({ isAdmin }) {
+export default function Owners({ isAdmin, staff }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState(null);
   const [holdings, setHoldings] = useState({}); // owner_id -> current holdings
@@ -21,10 +21,10 @@ export default function Owners({ isAdmin }) {
       if (error) { setError(errMsg(error)); setRows([]); return; }
       const ids = (data || []).filter(r => r.kind === 'owner').map(r => r.id);
       if (!ids.length) { setError(''); setRows([]); setHoldings({}); return; }
-      const r = await supabase.from('owners').select('*').in('id', ids).order('full_name');
+      const r = await supabase.from('owners').select(staff ? '*' : 'id, full_name').in('id', ids).order('full_name');
       setError(errMsg(r.error)); owners = r.data || [];
     } else {
-      const r = await supabase.from('owners').select('*').order('full_name').limit(500);
+      const r = await supabase.from('owners').select(staff ? '*' : 'id, full_name').order('full_name').limit(500);
       setError(errMsg(r.error)); owners = r.data || [];
     }
     setRows(owners);
@@ -44,9 +44,11 @@ export default function Owners({ isAdmin }) {
   function exportOwners() {
     return exportExcel(`الملاك-${todayStamp()}.xlsx`, 'الملاك', shown, [
       { header: 'الاسم', value: o => o.full_name, width: 30 },
-      { header: 'الرقم القومي', value: o => o.national_id, width: 18 },
-      { header: 'الهاتف', value: o => o.phone || '', width: 16 },
-      { header: 'العنوان', value: o => o.address || '', width: 26 },
+      ...(staff ? [
+        { header: 'الرقم القومي', value: o => o.national_id, width: 18 },
+        { header: 'الهاتف', value: o => o.phone || '', width: 16 },
+        { header: 'العنوان', value: o => o.address || '', width: 26 },
+      ] : []),
       { header: 'عدد القطع', value: o => (holdings[o.id] || []).length, type: Number, width: 11 },
       { header: 'إجمالي الحيازة (فدان)', value: o => sum(holdings[o.id] || []), type: Number, width: 20 },
       { header: 'القطع (الفرع - رقم القطعة: الحصة)', width: 50,
@@ -64,20 +66,19 @@ export default function Owners({ isAdmin }) {
         </div>
       </div>
       <div className="filters">
-        <input className="wide" placeholder="ابحث بالاسم أو الرقم القومي أو الهاتف" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="wide" placeholder={staff ? 'ابحث بالاسم أو الرقم القومي أو الهاتف' : 'ابحث بالاسم'} value={q} onChange={e => setQ(e.target.value)} />
         <label className="check inline"><input type="checkbox" checked={onlyHolders} onChange={e => setOnlyHolders(e.target.checked)} /> من يحوزون أرضاً حالياً فقط</label>
       </div>
       {error && <div className="error">{error}</div>}
       {rows === null ? <p className="muted">جارِ التحميل…</p> : shown.length === 0 ? <p className="muted">لا توجد نتائج.</p> : (
         <table>
-          <thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الهاتف</th><th>القطع التي يحوزها حالياً</th><th>إجمالي الحيازة</th></tr></thead>
+          <thead><tr><th>الاسم</th>{staff && <><th>الرقم القومي</th><th>الهاتف</th></>}<th>القطع التي يحوزها حالياً</th><th>إجمالي الحيازة</th></tr></thead>
           <tbody>{shown.map(o => {
             const hs = holdings[o.id] || [];
             return (
               <tr key={o.id} className="clickable" onClick={() => go('owners/' + o.id)}>
                 <td>{o.full_name}</td>
-                <td>{o.national_id}</td>
-                <td dir="ltr" className="right">{o.phone || '—'}</td>
+                {staff && <><td>{o.national_id}</td><td dir="ltr" className="right">{o.phone || '—'}</td></>}
                 <td>{hs.length === 0 ? <span className="muted">—</span> : (
                   <div className="chips">{hs.map(h => (
                     <a key={h.parcel_id + h.role} className="chip" href={'#/parcels/' + h.parcel_id}
