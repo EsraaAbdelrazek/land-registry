@@ -8,6 +8,7 @@ export default function OwnerDetail({ id, isAdmin }) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [holdings, setHoldings] = useState([]);
 
   async function load() {
     const { data: o, error } = await supabase.from('owners').select('*').eq('id', id).maybeSingle();
@@ -16,6 +17,8 @@ export default function OwnerDetail({ id, isAdmin }) {
     const { data } = await supabase.from('transaction_parties')
       .select('id, role, area_feddan, transactions(id, type, transaction_date, parcel_id, parcels(id, parcel_number, status, branches(name)))')
       .eq('owner_id', id);
+    const { data: h } = await supabase.from('current_holdings').select('*').eq('owner_id', id).eq('status', 'active').order('parcel_number');
+    setHoldings(h || []);
     setRows((data || []).sort((a, b) => (b.transactions?.transaction_date || '').localeCompare(a.transactions?.transaction_date || '')));
   }
   useEffect(() => { load(); }, [id]);
@@ -35,6 +38,18 @@ export default function OwnerDetail({ id, isAdmin }) {
         <div className="card"><div className="label">الهاتف</div><div className="value" dir="ltr">{owner.phone || '—'}</div></div>
         <div className="card"><div className="label">العنوان</div><div className="value">{owner.address || '—'}</div></div>
       </div>
+      <h3>الحيازات الحالية <span className="muted small">({holdings.length} قطعة — {fmtArea(holdings.reduce((s, h) => s + Number(h.share_feddan || 0), 0))})</span></h3>
+      {holdings.length === 0 ? <p className="muted">لا يحوز حالياً أي قطعة سارية.</p> : (
+        <table>
+          <thead><tr><th>الفرع</th><th>رقم القطعة</th><th>مساحة القطعة</th><th>الصفة</th><th>الحصة</th><th>منذ</th></tr></thead>
+          <tbody>{holdings.map(h => (
+            <tr key={h.parcel_id + h.role} className="clickable" onClick={() => (window.location.hash = '/parcels/' + h.parcel_id)}>
+              <td>{h.branch_name}</td><td>{h.parcel_number}</td><td>{fmtArea(h.parcel_area)}</td><td>{h.role}</td><td>{fmtArea(h.share_feddan)}</td><td>{fmtDate(h.last_tx_date)}</td>
+            </tr>))}
+          </tbody>
+        </table>
+      )}
+
       <h3>التصرفات التي كان طرفاً فيها</h3>
       {rows.length === 0 ? <p className="muted">لا توجد تصرفات مسجّلة.</p> : (
         <table>

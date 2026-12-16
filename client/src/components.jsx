@@ -70,3 +70,43 @@ export const go = (path) => { window.location.hash = '/' + path; };
 
 export const fmtArea = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 4 })} فدان`);
 export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('ar-EG') : '—');
+
+/** Turn objects + column specs into a sheet for write-excel-file (header row + data rows). */
+export function toSheet(rows, columns, sheet) {
+  const header = columns.map(c => ({ value: c.header, fontWeight: 'bold' }));
+  const body = rows.map((r, i) => columns.map(c => {
+    const v = c.value(r, i);
+    if (v === null || v === undefined || v === '') return null;
+    return c.type === Number ? { value: Number(v), type: Number } : { value: String(v), type: String };
+  }));
+  return { sheet, data: [header, ...body], columns: columns.map(c => ({ width: c.width || 18 })), rightToLeft: true, stickyRowsCount: 1 };
+}
+
+/** Download one or more sheets as a real .xlsx file. sheets = [toSheet(...), ...] */
+export async function exportSheets(fileName, sheets) {
+  const { default: writeExcelFile } = await import('write-excel-file/browser');
+  await writeExcelFile(sheets).toFile(fileName);
+}
+
+/** Download rows as a single-sheet .xlsx file (right-to-left). */
+export async function exportExcel(fileName, sheet, rows, columns) {
+  await exportSheets(fileName, [toSheet(rows, columns, sheet)]);
+}
+
+export function ExportButton({ onExport, label = 'تصدير Excel' }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button type="button" className="ghost" disabled={busy}
+      onClick={async () => { setBusy(true); try { await onExport(); } catch (e) { alert('تعذّر التصدير: ' + (e.message || e)); } setBusy(false); }}>
+      {busy ? '…' : '⬇ ' + label}
+    </button>
+  );
+}
+
+export const todayStamp = () => new Date().toISOString().slice(0, 10);
+
+/** Holder-type parties of the latest transaction on or before `date` (txs sorted newest first). */
+export function holdersAt(txs, date, holderRoles) {
+  const tx = txs.find(t => !date || t.transaction_date <= date);
+  return { tx, holders: tx ? tx.transaction_parties.filter(x => holderRoles.includes(x.role)) : [] };
+}

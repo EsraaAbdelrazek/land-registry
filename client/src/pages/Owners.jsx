@@ -1,40 +1,95 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { Modal, go } from '../components.jsx';
+import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea } from '../components.jsx';
+
+const sum = (arr) => arr.reduce((s, h) => s + Number(h.share_feddan || 0), 0);
 
 export default function Owners({ isAdmin }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState(null);
+  const [holdings, setHoldings] = useState({}); // owner_id -> current holdings
+  const [onlyHolders, setOnlyHolders] = useState(false);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
 
   async function load() {
-    let query = supabase.from('owners').select('*').order('full_name').limit(200);
-    const s = q.trim().replace(/[%,()]/g, '');
-    if (s) query = query.or(`full_name.ilike.%${s}%,national_id.ilike.%${s}%,phone.ilike.%${s}%`);
-    const { data, error } = await query;
-    setError(errMsg(error)); setRows(data || []);
+    const s = q.trim();
+    let owners;
+    if (s) {
+      // Arabic-aware search (أ/ا، ة/ه، ى/ي…) via the database search function
+      const { data, error } = await supabase.rpc('search_all', { q: s, max_results: 200 });
+      if (error) { setError(errMsg(error)); setRows([]); return; }
+      const ids = (data || []).filter(r => r.kind === 'owner').map(r => r.id);
+      if (!ids.length) { setError(''); setRows([]); setHoldings({}); return; }
+      const r = await supabase.from('owners').select('*').in('id', ids).order('full_name');
+      setError(errMsg(r.error)); owners = r.data || [];
+    } else {
+      const r = await supabase.from('owners').select('*').order('full_name').limit(500);
+      setError(errMsg(r.error)); owners = r.data || [];
+    }
+    setRows(owners);
+    if (!owners.length) { setHoldings({}); return; }
+    const { data: h } = await supabase.from('current_holdings')
+      .select('owner_id, parcel_id, parcel_number, branch_name, share_feddan, role')
+      .eq('status', 'active').in('owner_id', owners.map(o => o.id))
+      .order('branch_id').order('parcel_number');
+    const map = {};
+    (h || []).forEach(x => { (map[x.owner_id] ||= []).push(x); });
+    setHoldings(map);
   }
-  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); }, [q]);
+
+  const shown = (rows || []).filter(o => !onlyHolders || holdings[o.id]?.length);
+
+  function exportOwners() {
+    return exportExcel(`الملاك-${todayStamp()}.xlsx`, 'الملاك', shown, [
+      { header: 'الاسم', value: o => o.full_name, width: 30 },
+      { header: 'الرقم القومي', value: o => o.national_id, width: 18 },
+      { header: 'الهاتف', value: o => o.phone || '', width: 16 },
+      { header: 'العنوان', value: o => o.address || '', width: 26 },
+      { header: 'عدد القطع', value: o => (holdings[o.id] || []).length, type: Number, width: 11 },
+      { header: 'إجمالي الحيازة (فدان)', value: o => sum(holdings[o.id] || []), type: Number, width: 20 },
+      { header: 'القطع (الفرع - رقم القطعة: الحصة)', width: 50,
+        value: o => (holdings[o.id] || []).map(h => `${h.branch_name} - ${h.parcel_number}: ${Number(h.share_feddan)} ف`).join('، ') },
+    ]);
+  }
 
   return (
     <section>
       <div className="page-head">
         <h2>الملاك</h2>
-        {isAdmin && <button onClick={() => setEditing({})}>+ إضافة مالك</button>}
+        <div className="row">
+          <ExportButton onExport={exportOwners} />
+          {isAdmin && <button onClick={() => setEditing({})}>+ إضافة مالك</button>}
+        </div>
       </div>
       <div className="filters">
         <input className="wide" placeholder="ابحث بالاسم أو الرقم القومي أو الهاتف" value={q} onChange={e => setQ(e.target.value)} />
+        <label className="check inline"><input type="checkbox" checked={onlyHolders} onChange={e => setOnlyHolders(e.target.checked)} /> من يحوزون أرضاً حالياً فقط</label>
       </div>
       {error && <div className="error">{error}</div>}
-      {rows === null ? <p className="muted">جارِ التحميل…</p> : rows.length === 0 ? <p className="muted">لا توجد نتائج.</p> : (
+      {rows === null ? <p className="muted">جارِ التحميل…</p> : shown.length === 0 ? <p className="muted">لا توجد نتائج.</p> : (
         <table>
-          <thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الهاتف</th><th>العنوان</th></tr></thead>
-          <tbody>{rows.map(o => (
-            <tr key={o.id} className="clickable" onClick={() => go('owners/' + o.id)}>
-              <td>{o.full_name}</td><td>{o.national_id}</td><td dir="ltr" className="right">{o.phone || '—'}</td><td>{o.address || '—'}</td>
-            </tr>))}
-          </tbody>
+          <thead><tr><th>الاسم</th><th>الرقم القومي</th><th>الهاتف</th><th>القطع التي يحوزها حالياً</th><th>إجمالي الحيازة</th></tr></thead>
+          <tbody>{shown.map(o => {
+            const hs = holdings[o.id] || [];
+            return (
+              <tr key={o.id} className="clickable" onClick={() => go('owners/' + o.id)}>
+                <td>{o.full_name}</td>
+                <td>{o.national_id}</td>
+                <td dir="ltr" className="right">{o.phone || '—'}</td>
+                <td>{hs.length === 0 ? <span className="muted">—</span> : (
+                  <div className="chips">{hs.map(h => (
+                    <a key={h.parcel_id + h.role} className="chip" href={'#/parcels/' + h.parcel_id}
+                      onClick={e => e.stopPropagation()} title={`${h.role} — ${fmtArea(h.share_feddan)}`}>
+                      {h.branch_name} / {h.parcel_number}
+                    </a>
+                  ))}</div>
+                )}</td>
+                <td>{hs.length ? <>{fmtArea(sum(hs))} <span className="muted small">({hs.length} قطعة)</span></> : '—'}</td>
+              </tr>
+            );
+          })}</tbody>
         </table>
       )}
       {editing && <OwnerForm owner={editing} onClose={() => setEditing(null)} onDone={(id) => { setEditing(null); go('owners/' + id); }} />}

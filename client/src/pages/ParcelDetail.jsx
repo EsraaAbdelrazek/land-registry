@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, TX_TYPES, PARTY_ROLES, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, fmtArea, fmtDate, go } from '../components.jsx';
+import { Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton } from '../components.jsx';
 
 export default function ParcelDetail({ id, isAdmin }) {
   const [parcel, setParcel] = useState(null);
@@ -9,27 +9,45 @@ export default function ParcelDetail({ id, isAdmin }) {
   const [parent, setParent] = useState(null);
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
+  const [lineage, setLineage] = useState([]);
+  const [asOf, setAsOf] = useState('');
 
   async function load() {
     const { data: p, error } = await supabase.from('parcels').select('*, branches(name)').eq('id', id).maybeSingle();
     if (error || !p) { setError(error ? errMsg(error) : 'القطعة غير موجودة'); return; }
     setParcel(p);
-    const [{ data: t }, { data: c }, par] = await Promise.all([
+    const rootId = p.root_id || p.id;
+    const [{ data: t }, { data: c }, par, { data: fam }] = await Promise.all([
       supabase.from('transactions')
         .select('*, transaction_parties(*, owners(id, full_name, national_id)), contracts(*)')
         .eq('parcel_id', id).order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
       supabase.from('parcels').select('*').eq('parent_id', id).order('parcel_number'),
       p.parent_id ? supabase.from('parcels').select('id, parcel_number').eq('id', p.parent_id).maybeSingle() : Promise.resolve({ data: null }),
+      supabase.from('parcels').select('id, parcel_number, parent_id, area_feddan, status').or(`root_id.eq.${rootId},id.eq.${rootId}`),
     ]);
-    setTxs(t || []); setChildren(c || []); setParent(par.data);
+    setTxs(t || []); setChildren(c || []); setParent(par.data); setLineage(fam || []);
   }
   useEffect(() => { load(); }, [id]);
 
   if (error) return <div className="error">{error}</div>;
   if (!parcel) return <p className="muted">جارِ التحميل…</p>;
 
-  const latest = txs[0];
-  const holders = latest ? latest.transaction_parties.filter(x => HOLDER_ROLES.includes(x.role)) : [];
+  const { holders } = holdersAt(txs, null, HOLDER_ROLES);
+  const past = asOf ? holdersAt(txs, asOf, HOLDER_ROLES) : null;
+  const chain = [...txs].reverse(); // oldest first
+
+  async function exportHistory() {
+    const rows = chain.flatMap(t => t.transaction_parties.length ? t.transaction_parties.map(x => ({ t, x })) : [{ t, x: null }]);
+    await exportExcel(`قطعة-${parcel.parcel_number}-${parcel.branches?.name || ''}.xlsx`, 'سجل التصرفات', rows, [
+      { header: 'التاريخ', value: r => r.t.transaction_date, width: 12 },
+      { header: 'نوع التصرف', value: r => r.t.type, width: 14 },
+      { header: 'الاسم', value: r => r.x?.owners?.full_name || '', width: 28 },
+      { header: 'الرقم القومي', value: r => r.x?.owners?.national_id || '', width: 18 },
+      { header: 'الصفة', value: r => r.x?.role || '', width: 12 },
+      { header: 'المساحة (فدان)', value: r => r.x ? Number(r.x.area_feddan) : null, type: Number, width: 14 },
+      { header: 'ملاحظات', value: r => r.t.notes || '', width: 40 },
+    ]);
+  }
 
   async function setStatus(status) {
     const { error } = await supabase.from('parcels').update({ status }).eq('id', id);
@@ -41,12 +59,13 @@ export default function ParcelDetail({ id, isAdmin }) {
       <a href="#/parcels" className="back">→ كل القطع</a>
       <div className="page-head">
         <h2>قطعة رقم {parcel.parcel_number} — {parcel.branches?.name}</h2>
-        {isAdmin && parcel.status === 'active' && (
-          <div className="row">
+        <div className="row">
+          <a className="btn ghost" href={'#/print/' + parcel.id} target="_blank" rel="noopener">🖨 بيان ملكية</a>
+          {isAdmin && parcel.status === 'active' && <>
             <button onClick={() => setModal('tx')}>+ تسجيل تصرف</button>
             <button className="ghost" onClick={() => setModal('split')}>تقسيم القطعة</button>
-          </div>
-        )}
+          </>}
+        </div>
       </div>
 
       <div className="cards">
@@ -75,6 +94,53 @@ export default function ParcelDetail({ id, isAdmin }) {
           </tbody>
         </table>
       )}
+
+      <h3>الحائزون في تاريخ معيّن</h3>
+      <div className="card">
+        <div className="row">
+          <label className="inline">اختر التاريخ
+            <input type="date" value={asOf} onChange={e => setAsOf(e.target.value)} />
+          </label>
+          {asOf && <button className="ghost small" onClick={() => setAsOf('')}>مسح</button>}
+        </div>
+        {past && (past.tx ? <>
+          <p className="muted small">بحسب آخر تصرف حتى هذا التاريخ: <b>{past.tx.type}</b> بتاريخ {fmtDate(past.tx.transaction_date)}</p>
+          {past.holders.length === 0 ? <p className="muted">لا يوجد حائزون مسجّلون في هذا التاريخ.</p> : (
+            <ul className="parties">{past.holders.map(h => (
+              <li key={h.id}><span className="tag">{h.role}</span> <a href={'#/owners/' + h.owner_id}>{h.owners?.full_name}</a> — {fmtArea(h.area_feddan)}</li>
+            ))}</ul>
+          )}
+        </> : <p className="muted">لا توجد تصرفات مسجّلة على القطعة قبل هذا التاريخ.</p>)}
+      </div>
+
+      {chain.length > 0 && <>
+        <div className="page-head section-head">
+          <h3>سلسلة الملكية</h3>
+          <ExportButton onExport={exportHistory} />
+        </div>
+        <table>
+          <thead><tr><th>من</th><th>إلى</th><th>السبب</th><th>الحائزون خلال الفترة</th></tr></thead>
+          <tbody>{chain.map((t, i) => {
+            const next = chain[i + 1];
+            const hs = t.transaction_parties.filter(x => HOLDER_ROLES.includes(x.role));
+            return (
+              <tr key={t.id} className={!next ? 'current-row' : ''}>
+                <td>{fmtDate(t.transaction_date)}</td>
+                <td>{next ? fmtDate(next.transaction_date) : <b>حتى الآن</b>}</td>
+                <td>{t.type}</td>
+                <td>{hs.length ? hs.map(h => (
+                  <div key={h.id}><a href={'#/owners/' + h.owner_id}>{h.owners?.full_name}</a> <span className="muted small">({fmtArea(h.area_feddan)})</span></div>
+                )) : <span className="muted">—</span>}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </>}
+
+      {lineage.length > 1 && <>
+        <h3>شجرة التقسيم</h3>
+        <div className="card tree"><Tree nodes={lineage} parentId={null} currentId={parcel.id} /></div>
+      </>}
 
       {children.length > 0 && <>
         <h3>القطع الناتجة عن التقسيم</h3>
@@ -250,5 +316,23 @@ function SplitParcel({ parcel, onClose, onDone }) {
         <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'تنفيذ التقسيم'}</button></div>
       </form>
     </Modal>
+  );
+}
+
+function Tree({ nodes, parentId, currentId }) {
+  const level = nodes.filter(n => (n.parent_id || null) === parentId).sort((a, b) => a.parcel_number - b.parcel_number);
+  if (!level.length) return null;
+  return (
+    <ul>
+      {level.map(n => (
+        <li key={n.id}>
+          <a href={'#/parcels/' + n.id} className={n.id === currentId ? 'tree-current' : ''}>
+            قطعة {n.parcel_number}
+          </a>
+          <span className="muted small"> — {fmtArea(n.area_feddan)} — {PARCEL_STATUS[n.status] || n.status}</span>
+          <Tree nodes={nodes} parentId={n.id} currentId={currentId} />
+        </li>
+      ))}
+    </ul>
   );
 }

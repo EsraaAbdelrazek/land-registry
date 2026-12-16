@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, useBranches, fmtArea, go } from '../components.jsx';
+import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp } from '../components.jsx';
 
 export default function Parcels({ isAdmin }) {
   const branches = useBranches();
@@ -22,11 +22,35 @@ export default function Parcels({ isAdmin }) {
   }
   useEffect(() => { load(); }, [branchId, number, status]);
 
+  async function exportList() {
+    let q = supabase.from('current_holdings').select('*').order('branch_id').order('parcel_number').limit(10000);
+    if (branchId) q = q.eq('branch_id', branchId);
+    if (number) q = q.eq('parcel_number', Number(number));
+    if (status) q = q.eq('status', status);
+    const { data, error } = await q;
+    if (error) throw error;
+    await exportExcel(`القطع-${todayStamp()}.xlsx`, 'القطع', data, [
+      { header: 'الفرع', value: x => x.branch_name, width: 14 },
+      { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number, width: 12 },
+      { header: 'المساحة (فدان)', value: x => Number(x.parcel_area), type: Number, width: 14 },
+      { header: 'الحالة', value: x => PARCEL_STATUS[x.status] || x.status, width: 10 },
+      { header: 'الحائز', value: x => x.full_name || '', width: 28 },
+      { header: 'الرقم القومي', value: x => x.national_id || '', width: 18 },
+      { header: 'الصفة', value: x => x.role || '', width: 12 },
+      { header: 'الحصة (فدان)', value: x => x.share_feddan == null ? null : Number(x.share_feddan), type: Number, width: 14 },
+      { header: 'آخر تصرف', value: x => x.last_tx_type || '', width: 14 },
+      { header: 'تاريخه', value: x => x.last_tx_date || '', width: 12 },
+    ]);
+  }
+
   return (
     <section>
       <div className="page-head">
         <h2>القطع</h2>
-        {isAdmin && <button onClick={() => setAdding(true)}>+ تسجيل قطعة جديدة</button>}
+        <div className="row">
+          <ExportButton onExport={exportList} />
+          {isAdmin && <button onClick={() => setAdding(true)}>+ تسجيل قطعة جديدة</button>}
+        </div>
       </div>
       <div className="filters">
         <select value={branchId} onChange={e => setBranchId(e.target.value)}>
