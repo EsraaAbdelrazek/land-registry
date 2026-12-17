@@ -478,3 +478,119 @@ export function OwnershipChart({ txs, holderRoles }) {
     </div>
   );
 }
+
+/* ---------------- Pure helpers (unit-tested in tests/unit) ---------------- */
+
+/**
+ * Build the parties of a transfer, all amounts in whole سهم.
+ * givers:    [{ owner_id, share, out }]  — every current owner, with how much they give (out, may be 0/null)
+ * receivers: [{ owner_id, area }]        — the new owners and how much each receives
+ * roles:     { from, to }                — e.g. بائع / مشتري
+ * Every current owner appears: what they give (role `from`) and what they keep (role مالك),
+ * so the record always lists the full set of owners after the operation.
+ */
+export function buildTransferParties(givers, receivers, roles) {
+  const parties = [];
+  for (const g of givers) {
+    const out = g.out || 0;
+    const keep = g.share - out;
+    if (out > 0) parties.push({ owner_id: g.owner_id, role: roles.from, sahm: out });
+    if (keep > 0) parties.push({ owner_id: g.owner_id, role: 'مالك', sahm: keep });
+  }
+  for (const r of receivers) parties.push({ owner_id: r.owner_id, role: roles.to, sahm: r.area });
+  return parties;
+}
+
+/** Merge holding rows of the same parcel (an owner can hold e.g. مالك + موهوب له on one parcel). */
+export function byParcel(holdings) {
+  const m = new Map();
+  for (const h of holdings) {
+    const cur = m.get(h.parcel_id);
+    if (cur) m.set(h.parcel_id, { ...cur, share_feddan: Number(cur.share_feddan || 0) + Number(h.share_feddan || 0), role: cur.role === h.role ? cur.role : `${cur.role}، ${h.role}` });
+    else m.set(h.parcel_id, { ...h });
+  }
+  return [...m.values()];
+}
+
+/* ---------------- Parcel boundaries: بحري / قبلي / شرقي / غربي ---------------- */
+
+export const SIDES = [['north', 'بحري'], ['south', 'قبلي'], ['east', 'شرقي'], ['west', 'غربي']];
+export const M2_PER_FEDDAN = 4200.83;
+
+/** Clean the form value for saving: numbers for lengths, trimmed text, empty sides dropped; null if nothing. */
+export function cleanBoundaries(b) {
+  const out = {};
+  for (const [k] of SIDES) {
+    const side = b?.[k] || {};
+    const length = side.length === '' || side.length == null ? null : Number(String(side.length).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace('٫', '.'));
+    const border = (side.border || '').trim();
+    if ((length != null && !Number.isNaN(length)) || border) out[k] = { length: Number.isNaN(length) ? null : length, border: border || null };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Problems a user should fix before saving (negative/invalid lengths). */
+export function boundaryErrors(b) {
+  const errs = [];
+  for (const [k, label] of SIDES) {
+    const v = b?.[k]?.length;
+    if (v === '' || v == null) continue;
+    const n = Number(String(v).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace('٫', '.'));
+    if (Number.isNaN(n) || n <= 0) errs.push(`طول الحد ال${label} غير صحيح`);
+  }
+  return errs;
+}
+
+/**
+ * Rough area in سهم from the four side lengths, assuming a near-rectangle
+ * (average of بحري/قبلي × average of شرقي/غربي). Null when a length is missing.
+ */
+export function approxAreaSahm(b) {
+  const L = (k) => Number(b?.[k]?.length);
+  const [n, s, e, w] = ['north', 'south', 'east', 'west'].map(L);
+  if (![n, s, e, w].every(x => x > 0)) return null;
+  const m2 = ((n + s) / 2) * ((e + w) / 2);
+  return Math.round((m2 / M2_PER_FEDDAN) * SAHM_PER_FEDDAN);
+}
+
+/** Entry form for the four sides. value: {north: {length, border}, ...} */
+export function BoundariesInput({ value, onChange, areaSahm }) {
+  const v = value || {};
+  const set = (k, field, x) => onChange({ ...v, [k]: { ...(v[k] || {}), [field]: x } });
+  const approx = approxAreaSahm(cleanBoundaries(v));
+  const diff = approx != null && areaSahm ? Math.abs(approx - areaSahm) / areaSahm : null;
+  return (
+    <div className="bounds-in">
+      {SIDES.map(([k, label]) => (
+        <div className="bound-row" key={k}>
+          <b>{label}</b>
+          <label className="inline">الطول
+            <input inputMode="decimal" placeholder="متر" value={v[k]?.length ?? ''} onChange={e => set(k, 'length', e.target.value)} aria-label={`طول الحد ال${label}`} />
+            <span className="muted small">م</span>
+          </label>
+          <input className="grow" placeholder="يحدّه (طريق، مصرف، ملك فلان…)" value={v[k]?.border ?? ''} onChange={e => set(k, 'border', e.target.value)} aria-label={`الحد ال${label}`} />
+        </div>
+      ))}
+      {approx != null && (
+        <p className={'small ' + (diff != null && diff > 0.1 ? 'error-text' : 'muted')}>
+          المساحة التقريبية من الأبعاد: {fmtSahm(approx)}
+          {diff != null && diff > 0.1 && ' — تختلف أكثر من ١٠٪ عن المساحة المسجّلة، راجع الأبعاد'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Read-only table of the four sides. */
+export function BoundariesView({ value }) {
+  if (!value || !SIDES.some(([k]) => value[k])) return <p className="muted small">لم تُسجَّل حدود هذه القطعة بعد.</p>;
+  const num = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} م`);
+  return (
+    <table className="bounds">
+      <thead><tr><th>الجهة</th><th>الطول</th><th>يحدّها</th></tr></thead>
+      <tbody>{SIDES.map(([k, label]) => (
+        <tr key={k}><th>{label}</th><td>{num(value[k]?.length)}</td><td>{value[k]?.border || '—'}</td></tr>
+      ))}</tbody>
+    </table>
+  );
+}

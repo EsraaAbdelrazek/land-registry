@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea, xlsArea } from '../components.jsx';
+import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea, xlsArea, byParcel } from '../components.jsx';
 
 const sum = (arr) => arr.reduce((s, h) => s + Number(h.share_feddan || 0), 0);
 
@@ -35,6 +35,7 @@ export default function Owners({ isAdmin, staff }) {
       .order('branch_id').order('parcel_number');
     const map = {};
     (h || []).forEach(x => { (map[x.owner_id] ||= []).push(x); });
+    for (const k of Object.keys(map)) map[k] = byParcel(map[k]); // one entry per parcel
     setHoldings(map);
   }
   useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); }, [q]);

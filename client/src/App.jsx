@@ -12,6 +12,7 @@ import Search from './pages/Search.jsx';
 import Reports from './pages/Reports.jsx';
 import Operations from './pages/Operations.jsx';
 import PrintParcel from './pages/PrintParcel.jsx';
+import { Tour, TOURS, useTour } from './tour.jsx';
 
 // Read at page load, before Supabase consumes the tokens in an email link
 // (password reset or admin invitation)
@@ -32,7 +33,7 @@ function SearchBox({ initial }) {
   const [q, setQ] = useState(initial || '');
   useEffect(() => { setQ(initial || ''); }, [initial]);
   return (
-    <form className="topsearch" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go('search/' + encodeURIComponent(q.trim())); }}>
+    <form className="topsearch" data-tour="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go('search/' + encodeURIComponent(q.trim())); }}>
       <input value={q} onChange={e => setQ(e.target.value)} placeholder="ابحث: اسم، رقم قطعة، رقم عقد…" aria-label="بحث" />
     </form>
   );
@@ -44,6 +45,8 @@ export default function App() {
   const [passwordScreen, setPasswordScreen] = useState(EMAIL_LINK); // 'recovery' | 'invite' | 'change' | null
   const [showLogin, setShowLogin] = useState(false);
   const route = useHashRoute();
+  const tourRole = session === undefined || (session && !profile) ? null : session ? profile.role : 'guest';
+  const tour = useTour(tourRole && TOURS[tourRole] ? tourRole : null, !passwordScreen && !showLogin);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -120,23 +123,25 @@ export default function App() {
         <div className="brand">سجل الأراضي الزراعية</div>
         <nav>
           {tabs.map(([k, label]) => (
-            <a key={k} href={'#/' + k} className={page === k || (!tabs.some(t => t[0] === page) && page !== 'search' && k === 'parcels') ? 'active' : ''}>{label}</a>
+            <a key={k} href={'#/' + k} data-tour={'nav-' + k} className={page === k || (!tabs.some(t => t[0] === page) && page !== 'search' && k === 'parcels') ? 'active' : ''}>{label}</a>
           ))}
         </nav>
         <SearchBox initial={page === 'search' ? id : ''} />
         <div className="who">
+          {TOURS[role] && <button className="ghost small" data-tour="help" onClick={tour.start} title="دليل الاستخدام">؟ دليل الاستخدام</button>}
           {session ? <>
             <span className={'badge ' + role}>{isAdmin ? 'مسؤول' : 'مستعلم'}</span>
             <span className="muted small">{profile.email}</span>
-            <button className="ghost small" onClick={() => setPasswordScreen('change')}>تغيير كلمة المرور</button>
+            <button className="ghost small" data-tour="password" onClick={() => setPasswordScreen('change')}>تغيير كلمة المرور</button>
             <button className="ghost small" onClick={signOut}>خروج</button>
           </> : <>
             <span className="badge">زائر</span>
-            <button className="ghost small" onClick={() => setShowLogin(true)}>دخول المسؤولين</button>
+            <button className="ghost small" data-tour="login" onClick={() => setShowLogin(true)}>دخول المسؤولين</button>
           </>}
         </div>
       </header>
       <main>{view}</main>
+      {tour.open && TOURS[role] && <Tour steps={TOURS[role]} onClose={tour.close} navigate={(r) => { if (page !== r) go(r); }} />}
     </div>
   );
 }

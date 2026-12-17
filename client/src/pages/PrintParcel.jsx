@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
-import { fmtArea, fmtDate, holdersAt } from '../components.jsx';
+import { fmtArea, fmtDate, holdersAt, SIDES } from '../components.jsx';
 
 export default function PrintParcel({ id, staff, printedBy }) {
   const [parcel, setParcel] = useState(null);
@@ -57,6 +57,11 @@ export default function PrintParcel({ id, staff, printedBy }) {
           <tr><th>الفرع</th><td>{parcel.branches?.name}</td><th>رقم القطعة</th><td>{parcel.parcel_number}</td></tr>
           <tr><th>المساحة</th><td>{fmtArea(parcel.area_feddan)}</td><th>الحالة</th><td>{PARCEL_STATUS[parcel.status] || parcel.status}</td></tr>
           <tr><th>الأصل</th><td colSpan={3}>{parent ? `ناتجة عن تقسيم القطعة رقم ${parent.parcel_number}` : 'قطعة أصلية'}</td></tr>
+          {parcel.boundaries && SIDES.map(([k, label]) => parcel.boundaries[k] && (
+            <tr key={k}><th>الحد ال{label}</th><td colSpan={3}>
+              {parcel.boundaries[k].border || '—'}{parcel.boundaries[k].length != null && ` — بطول ${Number(parcel.boundaries[k].length).toLocaleString('ar-EG')} م`}
+            </td></tr>
+          ))}
         </tbody>
       </table>
 

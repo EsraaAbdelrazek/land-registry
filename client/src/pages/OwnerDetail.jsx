@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { fmtArea, fmtDate, DocumentsPanel } from '../components.jsx';
+import { fmtArea, fmtDate, DocumentsPanel, byParcel } from '../components.jsx';
 import { OwnerForm } from './Owners.jsx';
 
 export default function OwnerDetail({ id, isAdmin, staff }) {
@@ -18,7 +18,7 @@ export default function OwnerDetail({ id, isAdmin, staff }) {
       .select('id, role, area_feddan, transactions(id, type, transaction_date, parcel_id, parcels(id, parcel_number, status, branches(name)))')
       .eq('owner_id', id);
     const { data: h } = await supabase.from('current_holdings').select('*').eq('owner_id', id).eq('status', 'active').order('parcel_number');
-    setHoldings(h || []);
+    setHoldings(byParcel(h || [])); // one row per parcel
     setRows((data || []).sort((a, b) => (b.transactions?.transaction_date || '').localeCompare(a.transactions?.transaction_date || '')));
   }
   useEffect(() => { load(); }, [id]);

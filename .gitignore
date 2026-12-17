@@ -11,3 +11,7 @@ dist/
 build/
 .next/
 _to_delete/
+
+# test output
+client/test-results/
+client/playwright-report/

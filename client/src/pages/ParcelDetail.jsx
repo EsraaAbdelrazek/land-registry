@@ -3,7 +3,8 @@ import { supabase, errMsg, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
 import {
   Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton,
   DocPicker, DocumentsPanel, uploadDocuments, FamilyTree, ownershipPeriods,
-  AreaInput, fmtSahm, xlsArea, rowSahm, OwnershipChart,
+  AreaInput, fmtSahm, xlsArea, rowSahm, OwnershipChart, buildTransferParties,
+  BoundariesInput, BoundariesView, cleanBoundaries, boundaryErrors,
 } from '../components.jsx';
 
 // How each kind of transfer labels the giving and receiving sides, and its usual document
@@ -124,6 +125,12 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </div>
       </div>
 
+      <div className="page-head section-head">
+        <h3>حدود القطعة</h3>
+        {isAdmin && <button className="ghost small" onClick={() => setModal('bounds')}>{parcel.boundaries ? 'تعديل الحدود' : '+ إضافة الحدود'}</button>}
+      </div>
+      <BoundariesView value={parcel.boundaries} />
+
       <h3>الملاك الحاليون</h3>
       {holders.length === 0 ? <p className="muted">لا يوجد ملاك مسجّلون حالياً.</p> : (
         <table>
@@ -227,6 +234,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
 
       {modal === 'transfer' && <TransferForm parcel={parcel} holders={holders} onClose={() => setModal(null)} onDone={done} />}
       {modal === 'split' && <SplitParcel parcel={parcel} onClose={() => setModal(null)} onDone={done} />}
+      {modal === 'bounds' && <EditBoundaries parcel={parcel} onClose={() => setModal(null)} onDone={done} />}
     </section>
   );
 }
@@ -276,14 +284,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
       ? 'أدخل مساحة المالك الجديد (لا تزيد عن مساحة القطعة).'
       : `المساحة المنقولة (${fmtSahm(totalOut)}) يجب أن تساوي مجموع مساحات الملاك الجدد (${fmtSahm(totalIn)}).`);
 
-    const parties = [];
-    for (const g of givers) {
-      const out = g.out || 0;
-      const keep = g.share - out;
-      if (out > 0) parties.push({ owner_id: g.owner_id, role: tt.from, sahm: out });
-      if (keep > 0) parties.push({ owner_id: g.owner_id, role: 'مالك', sahm: keep });
-    }
-    for (const r of receivers) parties.push({ owner_id: r.owner.id, role: tt.to, sahm: r.area });
+    const parties = buildTransferParties(givers, receivers.map(r => ({ owner_id: r.owner.id, area: r.area })), tt);
 
     setBusy(true);
     const { data: txId, error: rpcErr } = await supabase.rpc('record_transfer', {
@@ -429,6 +430,31 @@ function SplitParcel({ parcel, onClose, onDone }) {
         <p className={'small ' + (total === parcelSahm ? 'ok-text' : 'muted')}>المجموع: {fmtSahm(total)} من {fmtSahm(parcelSahm)}. المالك لكل قطعة اختياري.</p>
         {error && <div className="error">{error}</div>}
         <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'تنفيذ التقسيم'}</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditBoundaries({ parcel, onClose, onDone }) {
+  const [bounds, setBounds] = useState(parcel.boundaries || {});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(e) {
+    e.preventDefault();
+    const bErr = boundaryErrors(bounds);
+    if (bErr.length) return setError(bErr.join('، '));
+    setBusy(true);
+    const { error } = await supabase.from('parcels').update({ boundaries: cleanBoundaries(bounds) }).eq('id', parcel.id);
+    setBusy(false);
+    if (error) return setError(errMsg(error));
+    onDone();
+  }
+  return (
+    <Modal title={`حدود القطعة ${parcel.parcel_number}`} onClose={onClose}>
+      <form onSubmit={save}>
+        <BoundariesInput value={bounds} onChange={setBounds} areaSahm={rowSahm(parcel)} />
+        {error && <div className="error">{error}</div>}
+        <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ الحدود'}</button></div>
       </form>
     </Modal>
   );

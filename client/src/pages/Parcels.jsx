@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, useBranches, fmtArea, fmtSahm, xlsArea, AreaInput, go, exportExcel, ExportButton, todayStamp, nationalIdMap, FamilyTree } from '../components.jsx';
+import { Modal, OwnerPicker, useBranches, fmtArea, fmtSahm, xlsArea, AreaInput, BoundariesInput, cleanBoundaries, boundaryErrors, go, exportExcel, ExportButton, todayStamp, nationalIdMap, FamilyTree } from '../components.jsx';
 
 export default function Parcels({ isAdmin, staff }) {
   const branches = useBranches();
@@ -79,7 +79,7 @@ export default function Parcels({ isAdmin, staff }) {
         <h2>القطع</h2>
         <div className="row">
           <ExportButton onExport={exportList} />
-          {isAdmin && <button onClick={() => setAdding(true)}>+ تسجيل قطعة جديدة</button>}
+          {isAdmin && <button data-tour="add-parcel" onClick={() => setAdding(true)}>+ تسجيل قطعة جديدة</button>}
         </div>
       </div>
       <div className="filters">
@@ -96,7 +96,7 @@ export default function Parcels({ isAdmin, staff }) {
         )}
         <div className="seg">
           <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>قائمة</button>
-          <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>🕰 تاريخ القطعة</button>
+          <button type="button" data-tour="history-toggle" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>🕰 تاريخ القطعة</button>
         </div>
       </div>
       {error && <div className="error">{error}</div>}
@@ -127,6 +127,7 @@ function NewParcel({ branches, onClose, onDone }) {
   const [area, setArea] = useState(null); // whole سهم
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [owners, setOwners] = useState([{ owner: null, area: null }]);
+  const [bounds, setBounds] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -138,6 +139,8 @@ function NewParcel({ branches, onClose, onDone }) {
     if (owners.some(o => !o.owner)) return setError('اختر المالك لكل سطر');
     if (!area) return setError('أدخل مساحة القطعة');
     if (owners.some(o => !o.area)) return setError('أدخل حصة كل مالك');
+    const bErr = boundaryErrors(bounds);
+    if (bErr.length) return setError(bErr.join('، '));
     if (total !== area) return setError(`مجموع حصص الملاك (${fmtSahm(total)}) لا يساوي مساحة القطعة (${fmtSahm(area)})`);
     setBusy(true);
     const { data: exists } = await supabase.from('parcels').select('id').eq('branch_id', branchId).eq('parcel_number', Number(number)).limit(1);
@@ -145,7 +148,7 @@ function NewParcel({ branches, onClose, onDone }) {
 
     const id = crypto.randomUUID();
     const txId = crypto.randomUUID();
-    let r = await supabase.from('parcels').insert({ id, root_id: id, branch_id: Number(branchId), parcel_number: Number(number), area_sahm: area, status: 'active' });
+    let r = await supabase.from('parcels').insert({ id, root_id: id, branch_id: Number(branchId), parcel_number: Number(number), area_sahm: area, boundaries: cleanBoundaries(bounds), status: 'active' });
     if (!r.error) r = await supabase.from('transactions').insert({ id: txId, parcel_id: id, type: 'تسجيل أولي', transaction_date: date });
     if (!r.error) r = await supabase.from('transaction_parties').insert(owners.map(o => ({ transaction_id: txId, owner_id: o.owner.id, role: 'مالك', area_sahm: o.area })));
     setBusy(false);
@@ -166,6 +169,8 @@ function NewParcel({ branches, onClose, onDone }) {
           <label>المساحة<AreaInput value={area} onChange={setArea} required /></label>
           <label>تاريخ التسجيل<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
         </div>
+        <h4>حدود القطعة وأبعادها</h4>
+        <BoundariesInput value={bounds} onChange={setBounds} areaSahm={area} />
         <h4>الملاك</h4>
         {owners.map((o, i) => (
           <div className="party-row" key={i}>

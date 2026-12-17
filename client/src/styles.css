@@ -230,3 +230,25 @@ label.btn:hover { border-color: var(--primary); }
 .olegend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: #f1f1ec; border: 1px solid #c9c9bd; margin-inline-start: 8px; }
 .olegend .sw.cur { background: var(--primary-soft); border-color: var(--primary); }
 @media print { .ochart { overflow: visible; border: none; } }
+/* --- parcel boundaries --- */
+.bounds-in { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.bound-row { display: grid; grid-template-columns: 3.5em auto 1fr; gap: 8px; align-items: center; }
+.bound-row input[inputmode="decimal"] { width: 6em; }
+.bound-row .grow { width: 100%; }
+table.bounds th { width: 6em; }
+@media (max-width: 700px) { .bound-row { grid-template-columns: 1fr; } }
+/* --- first-time guide (دليل الاستخدام) --- */
+.tour { position: fixed; inset: 0; z-index: 100; }
+.tour-dim { position: fixed; inset: 0; background: rgba(15, 25, 15, .55); }
+.tour-spot { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(15, 25, 15, .55); outline: 3px solid #f2c94c; pointer-events: none; transition: all .25s ease; }
+.tour-card { position: fixed; background: #fff; border-radius: 12px; padding: 16px 18px 14px; box-shadow: 0 12px 40px rgba(0,0,0,.25); color: var(--text); }
+.tour-card h3 { margin: 4px 0 6px; color: var(--primary); }
+.tour-card p { margin: 0 0 10px; line-height: 1.8; }
+.tour-step { font-size: .8rem; color: var(--muted); }
+.tour-arrow { position: absolute; width: 0; height: 0; transform: translateX(-50%); border: 11px solid transparent; }
+.tour-card.arrow-up .tour-arrow { top: -22px; border-bottom-color: #fff; }
+.tour-card.arrow-down .tour-arrow { bottom: -22px; border-top-color: #fff; }
+.tour-dots { display: flex; gap: 4px; justify-content: center; margin-bottom: 10px; }
+.tour-dots span { width: 7px; height: 7px; border-radius: 50%; background: #ddd; }
+.tour-dots span.on { background: var(--primary); }
+@media print { .tour { display: none; } }
