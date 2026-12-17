@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from './supabase.js';
+import { compressImage, ocrImage, canOcr } from './ocr.js';
 
 export function Modal({ title, onClose, children }) {
   useEffect(() => {
@@ -182,22 +183,39 @@ export const DOC_TYPES = ['عقد بيع', 'إعلام وراثة', 'عقد هب
 const BUCKET = 'contracts';
 const MAX_BYTES = 10 * 1024 * 1024;
 
-/** Upload files and link them to a transaction / owner / parcel. Returns a list of failure messages. */
-export async function uploadDocuments(items, link) {
+/**
+ * Upload files and link them to a transaction / owner / parcel. Returns a list of failure messages.
+ * Photos are compressed first, and the Arabic text of each image is read (OCR) so it can be searched.
+ * onProgress(message) reports what is happening, for long uploads.
+ */
+export async function uploadDocuments(items, link, onProgress = () => {}) {
   const failed = [];
-  for (const it of items) {
-    const ext = ((it.file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '')) || 'bin';
+  const n = items.length;
+  const of = (i) => (n > 1 ? ` (${(i + 1).toLocaleString('ar-EG')} من ${n.toLocaleString('ar-EG')})` : '');
+  for (const [i, it] of items.entries()) {
+    onProgress('جارِ تجهيز الملف' + of(i) + '…');
+    const file = await compressImage(it.file);
+    const ext = ((file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '')) || 'bin';
     const folder = link.transaction_id ? `transactions/${link.transaction_id}`
       : link.owner_id ? `owners/${link.owner_id}` : `parcels/${link.parcel_id}`;
     const path = `${folder}/${crypto.randomUUID()}.${ext}`;
-    const up = await supabase.storage.from(BUCKET).upload(path, it.file, { contentType: it.file.type || undefined });
+    onProgress('جارِ الرفع' + of(i) + '…');
+    const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || undefined });
     if (up.error) { failed.push(`${it.file.name}: ${up.error.message}`); continue; }
+    let ocr_text = null;
+    if (canOcr(file.type)) {
+      onProgress('جارِ قراءة نص المستند' + of(i) + '… (أول مرة قد تستغرق دقيقة)');
+      // read the original, sharper image when the browser can; the smaller copy is what gets stored
+      const src = canOcr(it.file.type) ? it.file : file;
+      try { ocr_text = (await ocrImage(src)) || null; } catch { /* text can be read later from the document card */ }
+    }
     const ins = await supabase.from('documents').insert({
-      ...link, doc_type: it.doc_type, file_path: path, file_name: it.file.name,
-      mime_type: it.file.type || null, size_bytes: it.file.size,
+      ...link, doc_type: it.doc_type, file_path: path, file_name: file.name,
+      mime_type: file.type || null, size_bytes: file.size, ocr_text,
     });
     if (ins.error) { failed.push(`${it.file.name}: ${ins.error.message}`); await supabase.storage.from(BUCKET).remove([path]); }
   }
+  onProgress('');
   return failed;
 }
 
@@ -209,8 +227,9 @@ export function DocPicker({ items, onChange, defaultType = 'أخرى' }) {
   function add(e) {
     const files = [...e.target.files];
     e.target.value = '';
-    const ok = files.filter(f => f.size <= MAX_BYTES);
-    setWarn(ok.length < files.length ? 'بعض الملفات أكبر من 10 ميجابايت ولم تُضف.' : '');
+    // photos are compressed before upload, so a large phone photo is fine; PDFs are uploaded as they are
+    const ok = files.filter(f => f.size <= (f.type.startsWith('image/') ? 4 * MAX_BYTES : MAX_BYTES));
+    setWarn(ok.length < files.length ? 'بعض الملفات كبيرة جداً ولم تُضف (الحد: 10 ميجابايت لملف PDF، و40 للصورة).' : '');
     onChange([...items, ...ok.map(file => ({ file, doc_type: defaultType }))]);
   }
   return (
@@ -243,6 +262,8 @@ export function DocumentsPanel({ where, link, isAdmin, defaultType, emptyText = 
   const [adding, setAdding] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState('');
+  const [textOf, setTextOf] = useState(null);
   const key = JSON.stringify(where);
 
   async function load() {
@@ -261,7 +282,7 @@ export function DocumentsPanel({ where, link, isAdmin, defaultType, emptyText = 
 
   async function upload() {
     setBusy(true); setError('');
-    const failed = await uploadDocuments(adding, link || where);
+    const failed = await uploadDocuments(adding, link || where, setProgress);
     setBusy(false);
     if (failed.length) setError('تعذّر رفع: ' + failed.join('، '));
     setAdding([]);
@@ -288,7 +309,10 @@ export function DocumentsPanel({ where, link, isAdmin, defaultType, emptyText = 
                   {isImg && url ? <img src={url} alt={d.file_name} loading="lazy" /> : <div className="docicon">{(d.mime_type || '').includes('pdf') ? 'PDF' : '📄'}</div>}
                 </a>
                 <div className="doccap"><b>{d.doc_type}</b><span className="muted">{d.file_name}</span></div>
-                {isAdmin && <button type="button" className="ghost small" onClick={() => remove(d)}>حذف</button>}
+                <div className="row">
+                  {(d.ocr_text || (isAdmin && canOcr(d.mime_type))) && <button type="button" className="ghost small" onClick={() => setTextOf(d)}>📝 النص</button>}
+                  {isAdmin && <button type="button" className="ghost small" onClick={() => remove(d)}>حذف</button>}
+                </div>
               </div>
             );
           })}
@@ -296,10 +320,52 @@ export function DocumentsPanel({ where, link, isAdmin, defaultType, emptyText = 
       )}
       {isAdmin && <>
         <DocPicker items={adding} onChange={setAdding} defaultType={defaultType} />
-        {adding.length > 0 && <button type="button" className="small" disabled={busy} onClick={upload}>{busy ? 'جارِ الرفع…' : `رفع ${adding.length} ملف`}</button>}
+        {adding.length > 0 && <button type="button" className="small" disabled={busy} onClick={upload}>{busy ? (progress || 'جارِ الرفع…') : `رفع ${adding.length} ملف`}</button>}
       </>}
       {error && <div className="error small">{error}</div>}
+      {textOf && <DocText doc={textOf} url={urls[textOf.file_path]} isAdmin={isAdmin} onClose={() => setTextOf(null)} onSaved={() => { setTextOf(null); load(); }} />}
     </div>
+  );
+}
+
+/** The text read from a scanned document: shown to staff, read again or corrected by admins. */
+function DocText({ doc, url, isAdmin, onClose, onSaved }) {
+  const [text, setText] = useState(doc.ocr_text || '');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  async function readAgain() {
+    setError(''); setBusy('جارِ قراءة النص… (أول مرة قد تستغرق دقيقة)');
+    try {
+      const t = await ocrImage(url);
+      setText(t);
+      if (!t) setError('لم يُعثر على نص مقروء في الصورة.');
+    } catch (e) { setError(e.message || 'تعذّرت قراءة النص.'); }
+    setBusy('');
+  }
+  async function save() {
+    setBusy('جارِ الحفظ…'); setError('');
+    const { error } = await supabase.from('documents').update({ ocr_text: text.trim() || null }).eq('id', doc.id);
+    setBusy('');
+    if (error) setError(error.message); else onSaved();
+  }
+
+  return (
+    <Modal title={`نص المستند — ${doc.doc_type}`} onClose={onClose}>
+      <p className="muted small">النص مقروء آلياً من صورة المستند ويُستخدم في البحث. القراءة جيدة للكتابة المطبوعة، وأضعف للخط اليدوي والأرقام، فراجِع الأسماء والأرقام المهمة{isAdmin ? ' وصحّحها هنا' : ''}.</p>
+      {isAdmin ? (
+        <textarea className="ocr-text" dir="rtl" rows={12} value={text} onChange={e => setText(e.target.value)} placeholder="لا يوجد نص بعد. اضغط «قراءة النص من الصورة»." />
+      ) : (
+        <pre className="ocr-text">{text}</pre>
+      )}
+      {error && <div className="error small">{error}</div>}
+      {isAdmin && (
+        <div className="row spread">
+          {canOcr(doc.mime_type) && url ? <button type="button" className="ghost small" disabled={!!busy} onClick={readAgain}>🔍 قراءة النص من الصورة</button> : <span />}
+          <button type="button" disabled={!!busy} onClick={save}>{busy || 'حفظ النص'}</button>
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -583,7 +649,7 @@ export function BoundariesInput({ value, onChange, areaSahm }) {
 
 /** Read-only table of the four sides. */
 export function BoundariesView({ value }) {
-  if (!value || !SIDES.some(([k]) => value[k])) return <p className="muted small">لم تُسجَّل حدود هذه القطعة بعد.</p>;
+  if (!value || !SIDES.some(([k]) => value[k])) return <p className="muted small">لم تُسجَّل حدود هذه القطعة بعد.</p>;
   const num = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} م`);
   return (
     <table className="bounds">

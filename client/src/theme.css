@@ -1,0 +1,82 @@
+/* ======================= Identity: the survey map =======================
+ * Deep field green header carrying a cadastral line drawing (plots + canal),
+ * sage paper background, wheat for focus/highlights. One motion: the map draws in. */
+:root {
+  --ink: #17331f;
+  --primary: #2f6b3a;
+  --primary-soft: #e3eee0;
+  --canal: #3d7f9c;
+  --wheat: #e0bb5c;
+  --bg: #f2f4ef;
+  --line: #dde2d6;
+  --text: #1c2a1f;
+  --muted: #637060;
+}
+body { font-family: 'IBM Plex Sans Arabic', 'Cairo', 'Segoe UI', Tahoma, sans-serif; line-height: 1.7; }
+h2 { font-size: 1.45rem; font-weight: 700; letter-spacing: 0; }
+h3 { font-weight: 600; }
+:focus-visible { outline: 2px solid var(--wheat); outline-offset: 2px; }
+::selection { background: #f3e2ad; }
+
+/* header */
+.topbar { display: block; padding: 0; gap: 0; background: var(--ink); box-shadow: 0 1px 0 rgba(0,0,0,.2); }
+.topbar .band { position: relative; overflow: hidden; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 14px 28px 12px; min-height: 76px; }
+.topbar .band > :not(.fieldlines) { position: relative; z-index: 1; }
+.fieldlines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fieldlines path { fill: none; stroke: rgba(226, 236, 214, .13); stroke-width: 1.2; stroke-dasharray: 1400; stroke-dashoffset: 1400; animation: draw 1.8s ease-out var(--d, 0ms) forwards; }
+.fieldlines path.canal { stroke: rgba(127, 182, 204, .45); stroke-width: 2.4; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.brand { display: flex; align-items: center; gap: 12px; color: #fff; flex: 1; min-width: 240px; }
+.brand:hover { text-decoration: none; }
+.brand .mark { color: var(--wheat); flex: none; }
+.mark-canal { stroke: #7fb6cc; }
+.brand b { display: block; font-family: 'Reem Kufi', 'IBM Plex Sans Arabic', sans-serif; font-weight: 600; font-size: 1.4rem; line-height: 1.2; }
+.brand small { display: block; color: #b9cdb4; font-size: .82rem; }
+.topsearch { flex: 0 1 360px; }
+.topsearch input { background: rgba(255,255,255,.96); border: 1px solid transparent; border-radius: 10px; padding: 9px 14px; }
+.topsearch input:focus { outline: 2px solid var(--wheat); }
+.who { gap: 8px; }
+
+/* tabs sit on the map's lower edge, like folder tabs */
+.topbar nav.tabs { display: flex; gap: 2px; padding: 0 22px; overflow-x: auto; scrollbar-width: none; }
+.topbar nav.tabs a { color: #cfe0cb; padding: 9px 16px 10px; border-radius: 10px 10px 0 0; font-weight: 500; white-space: nowrap; transition: background .15s, color .15s; }
+.topbar nav.tabs a:hover { background: rgba(255,255,255,.08); text-decoration: none; }
+.topbar nav.tabs a.active { background: var(--bg); color: var(--ink); font-weight: 700; }
+
+main { padding-top: 28px; }
+.card { border-color: var(--line); box-shadow: 0 1px 2px rgba(23, 51, 31, .05); }
+table { box-shadow: 0 1px 2px rgba(23, 51, 31, .05); }
+th { background: #edf0e8; }
+tr.clickable td { transition: background .12s; }
+button { transition: filter .15s, background .15s; }
+.info { border-inline-start: 3px solid var(--primary); }
+.error { border-inline-start: 3px solid var(--danger); }
+
+/* footer */
+.site-foot { margin-top: 48px; padding: 0; background: var(--ink); color: #b9cdb4; text-align: start; font-size: .88rem; }
+.foot-inner { max-width: 1100px; margin: 0 auto; padding: 22px 24px; display: flex; align-items: center; gap: 12px 28px; flex-wrap: wrap; }
+.foot-brand { display: flex; align-items: center; gap: 8px; color: #fff; font-family: 'Reem Kufi', sans-serif; font-size: 1.05rem; }
+.foot-brand .mark { color: var(--wheat); }
+.site-foot nav { display: flex; gap: 18px; flex: 1; }
+.site-foot a { color: #e2ecd6; }
+.site-foot small { color: #93a88e; }
+
+/* contact page */
+.contact-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.contact-mail p { margin-top: 0; }
+.contact-mail a.mail { display: block; font-size: 1.25rem; font-weight: 600; color: var(--ink); margin: 6px 0 10px; overflow-wrap: anywhere; text-align: right; }
+.contact .card h3.flush { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .topbar .band { padding: 12px 16px; gap: 12px; }
+  .brand b { font-size: 1.15rem; }
+  .brand small { display: none; }
+  .topsearch { flex: 1 1 100%; order: 3; }
+  .topbar nav.tabs { padding: 0 10px; }
+  .contact-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fieldlines path { animation: none; stroke-dashoffset: 0; }
+  * { transition: none !important; }
+}
+@media print { .topbar, .site-foot { display: none; } }

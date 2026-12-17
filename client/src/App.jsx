@@ -12,6 +12,10 @@ import Search from './pages/Search.jsx';
 import Reports from './pages/Reports.jsx';
 import Operations from './pages/Operations.jsx';
 import PrintParcel from './pages/PrintParcel.jsx';
+import Account from './pages/Account.jsx';
+import Contact from './pages/Contact.jsx';
+import { Mark, FieldLines } from './brand.jsx';
+import { OWNER_NAME } from './site.js';
 import { Tour, TOURS, useTour } from './tour.jsx';
 
 // Read at page load, before Supabase consumes the tokens in an email link
@@ -115,32 +119,50 @@ export default function App() {
   else if (page === 'reports') view = <Reports staff={staff} />;
   else if (page === 'search') view = <Search q={id || ''} />;
   else if (page === 'users' && isAdmin) view = <Users me={profile} />;
+  else if (page === 'contact') view = <Contact />;
+  else if (page === 'account' && session) view = <Account profile={profile} onSignOut={signOut} onGuide={tour.start} />;
   else view = <Parcels isAdmin={isAdmin} staff={staff} />;
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">سجل الأراضي الزراعية</div>
-        <nav>
+        <div className="band">
+          <FieldLines />
+          <a className="brand" href="#/parcels">
+            <Mark />
+            <span><b>سجل الأراضي الزراعية</b><small>أرشيف ملكية أراضي الجمعية في الفروع الأربعة</small></span>
+          </a>
+          <SearchBox initial={page === 'search' ? id : ''} />
+          <div className="who">
+            {TOURS[role] && <button className="ghost small" data-tour="help" onClick={tour.start} title="دليل الاستخدام">؟ دليل الاستخدام</button>}
+            {session ? (
+              <a href="#/account" data-tour="account" className={'acct' + (page === 'account' ? ' active' : '')} title={profile.email}>
+                👤 حسابي <span className={'badge ' + role}>{isAdmin ? 'مسؤول' : 'مستعلم'}</span>
+              </a>
+            ) : <>
+              <span className="badge">زائر</span>
+              <button className="ghost small" data-tour="login" onClick={() => setShowLogin(true)}>دخول المسؤولين</button>
+            </>}
+          </div>
+        </div>
+        <nav className="tabs">
           {tabs.map(([k, label]) => (
-            <a key={k} href={'#/' + k} data-tour={'nav-' + k} className={page === k || (!tabs.some(t => t[0] === page) && page !== 'search' && k === 'parcels') ? 'active' : ''}>{label}</a>
+            <a key={k} href={'#/' + k} data-tour={'nav-' + k} className={page === k || (!tabs.some(t => t[0] === page) && !['search', 'account', 'contact'].includes(page) && k === 'parcels') ? 'active' : ''}>{label}</a>
           ))}
         </nav>
-        <SearchBox initial={page === 'search' ? id : ''} />
-        <div className="who">
-          {TOURS[role] && <button className="ghost small" data-tour="help" onClick={tour.start} title="دليل الاستخدام">؟ دليل الاستخدام</button>}
-          {session ? <>
-            <span className={'badge ' + role}>{isAdmin ? 'مسؤول' : 'مستعلم'}</span>
-            <span className="muted small">{profile.email}</span>
-            <button className="ghost small" data-tour="password" onClick={() => setPasswordScreen('change')}>تغيير كلمة المرور</button>
-            <button className="ghost small" onClick={signOut}>خروج</button>
-          </> : <>
-            <span className="badge">زائر</span>
-            <button className="ghost small" data-tour="login" onClick={() => setShowLogin(true)}>دخول المسؤولين</button>
-          </>}
-        </div>
       </header>
       <main>{view}</main>
+      <footer className="site-foot">
+        <div className="foot-inner">
+          <div className="foot-brand"><Mark size={24} /><span>سجل الأراضي الزراعية</span></div>
+          <nav>
+            <a href="#/contact">تواصل معنا</a>
+            <a href="#/parcels">القطع</a>
+            <a href="#/operations">العمليات</a>
+          </nav>
+          <small>© ٢٠٢٦ {OWNER_NAME} — جميع الحقوق محفوظة</small>
+        </div>
+      </footer>
       {tour.open && TOURS[role] && <Tour steps={TOURS[role]} onClose={tour.close} navigate={(r) => { if (page !== r) go(r); }} />}
     </div>
   );

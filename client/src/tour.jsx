@@ -43,7 +43,9 @@ export const TOURS = {
   ],
   retriever: [
     { ...common.welcome('حسابك «مستعلم»: ترى كل البيانات بما فيها الأرقام القومية وصور المستندات، دون تعديل.') },
-    common.parcels, common.history, common.owners, common.operations, common.reports, common.search, common.units, common.help,
+    common.parcels, common.history, common.owners, common.operations, common.reports, common.search, common.units,
+    { target: '[data-tour="account"]', title: 'حسابي', text: 'من هنا تغيّر كلمة المرور وتسجّل الخروج.' },
+    common.help,
   ],
   admin: [
     { ...common.welcome('حسابك «مسؤول»: يمكنك تسجيل القطع والملاك وتسجيل كل العمليات ورفع المستندات.') },
@@ -55,7 +57,7 @@ export const TOURS = {
     { ...common.reports, title: '٥. التقارير' },
     { target: '[data-tour="nav-users"]', title: '٦. المسؤولون', text: 'من هنا تضيف موظفين: «مسؤول» يسجّل ويعدّل، أو «مستعلم» يطّلع فقط. تصلهم دعوة على بريدهم الإلكتروني لاختيار كلمة المرور.' },
     common.search, common.units,
-    { target: '[data-tour="password"]', title: 'كلمة المرور', text: 'غيّر كلمة المرور من هنا. ولا تشارك حساب المسؤول مع أحد؛ أضف لكل موظف حسابه.' },
+    { target: '[data-tour="account"]', title: 'حسابي', text: 'من هنا تغيّر كلمة المرور وتسجّل الخروج. ولا تشارك حساب المسؤول مع أحد؛ أضف لكل موظف حسابه.' },
     common.help,
   ],
 };

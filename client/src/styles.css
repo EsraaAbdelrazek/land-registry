@@ -252,3 +252,17 @@ table.bounds th { width: 6em; }
 .tour-dots span { width: 7px; height: 7px; border-radius: 50%; background: #ddd; }
 .tour-dots span.on { background: var(--primary); }
 @media print { .tour { display: none; } }
+/* --- document text (OCR) --- */
+.ocr-text { width: 100%; font: inherit; line-height: 1.9; white-space: pre-wrap; background: #fafaf5; border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 50vh; overflow: auto; margin: 0 0 10px; }
+.doc .row { gap: 4px; }
+.snippet { color: var(--muted); font-size: .85rem; }
+.snippet mark { background: #fff1b8; color: inherit; padding: 0 2px; border-radius: 3px; }
+.site-foot { text-align: center; color: var(--muted); font-size: .8rem; padding: 18px 12px 28px; }
+@media print { .site-foot { display: none; } }
+/* --- account page --- */
+.who a.acct { color: #fff; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid rgba(255,255,255,.4); border-radius: 8px; font-weight: 600; font-size: .9rem; }
+.who a.acct:hover, .who a.acct.active { background: rgba(255,255,255,.15); text-decoration: none; }
+.account .card { margin-bottom: 14px; }
+.account h3.flush { margin-top: 0; }
+button.danger { background: #fff; color: var(--danger); border-color: var(--danger); }
+button.danger:hover { background: var(--danger-soft); }

@@ -44,3 +44,20 @@ describe('parcel boundaries (بحري / قبلي / شرقي / غربي)', () => 
     expect(approxAreaSahm(null)).toBeNull();
   });
 });
+
+import { cleanOcrText, canOcr } from '../../src/ocr.js';
+
+describe('OCR text cleaning', () => {
+  it('drops direction marks, empty lines and repeated spaces', () => {
+    expect(cleanOcrText('\u200fعقد   بيع\u200e\n\n  الطرف الأول  \n')).toBe('عقد بيع\nالطرف الأول');
+  });
+  it('handles empty input', () => {
+    expect(cleanOcrText(null)).toBe('');
+  });
+  it('reads photos only, not PDFs or HEIC', () => {
+    expect(canOcr('image/jpeg')).toBe(true);
+    expect(canOcr('image/png')).toBe(true);
+    expect(canOcr('application/pdf')).toBe(false);
+    expect(canOcr('image/heic')).toBe(false);
+  });
+});

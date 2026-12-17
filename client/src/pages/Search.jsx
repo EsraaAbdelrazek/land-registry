@@ -6,6 +6,7 @@ const GROUPS = [
   ['owner', 'الملاك'],
   ['parcel', 'القطع'],
   ['contract', 'العقود'],
+  ['document', 'نص المستندات'],
   ['branch', 'الفروع'],
 ];
 
@@ -24,6 +25,7 @@ export default function Search({ q }) {
   function open(r) {
     if (r.kind === 'owner') go('owners/' + r.id);
     else if (r.kind === 'branch') go('branches');
+    else if (r.kind === 'document' && !r.parcel_id) go('owners/' + r.id);
     else go('parcels/' + r.parcel_id);
   }
 
@@ -46,7 +48,7 @@ export default function Search({ q }) {
             <table>
               <tbody>{g.map((r, i) => (
                 <tr key={kind + (r.id || i)} className="clickable" onClick={() => open(r)}>
-                  <td><b>{r.title}</b></td><td className="muted">{r.subtitle}</td>
+                  <td><b>{r.title}</b></td><td className="muted">{r.kind === 'document' ? <span className="snippet">…<Mark text={r.subtitle} q={q} />…</span> : r.subtitle}</td>
                 </tr>))}
               </tbody>
             </table>
@@ -55,4 +57,13 @@ export default function Search({ q }) {
       })}
     </section>
   );
+}
+
+/** Highlight the searched words inside a snippet of document text. */
+function Mark({ text, q }) {
+  const norm = (c) => c.replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+  const t = String(text || ''), nq = norm(String(q || '').trim());
+  const i = nq.length >= 3 ? norm(t).indexOf(nq) : -1;
+  if (i < 0) return t;
+  return <>{t.slice(0, i)}<mark>{t.slice(i, i + nq.length)}</mark>{t.slice(i + nq.length)}</>;
 }

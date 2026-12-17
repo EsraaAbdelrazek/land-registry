@@ -5,7 +5,7 @@ Three layers of tests. All of them can run without touching real data.
 | Layer | Where | What it checks | Runs |
 |---|---|---|---|
 | Unit | `client/tests/unit/*.test.js` (Vitest) | Area math in فدان/قيراط/سهم, ownership chain, ownership chart, transfer parties, boundaries | `npm test` — under a second |
-| End-to-end | `client/tests/e2e/*.spec.js` (Playwright) | The real app in a real browser against a fake in-memory backend: guest view, transfers, new parcel, boundaries, operations page | `npm run test:e2e` |
+| End-to-end | `client/tests/e2e/*.spec.js` (Playwright) | The real app in a real browser against a fake in-memory backend: guest view, transfers, new parcel, boundaries, operations page, first-time guide, documents (compression + OCR), account page, contact page | `npm run test:e2e` |
 | Database | `supabase/tests/db_scenarios.sql` | The real database rules: valid operations succeed, invalid ones are rejected, permissions | Paste into the Supabase SQL editor |
 
 ## Running
@@ -30,7 +30,7 @@ The script always ends with an error that carries the report, so **every change 
 Read the result in the error message:
 
 ```
-TEST REPORT — 22 passed, 0 failed (all changes rolled back)
+TEST REPORT — 26 passed, 0 failed (all changes rolled back)
 PASS U1 area_feddan derived from area_sahm (24 فدان)
 PASS V1 partial sale of 2 قيراط
 ...

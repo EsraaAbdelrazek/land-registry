@@ -69,7 +69,7 @@ test.describe('First-time guide (دليل الاستخدام)', () => {
       if (last) break;
       await page.getByRole('button', { name: 'التالي ←' }).click();
     }
-    expect(titles).toEqual(expect.arrayContaining(['٦. المسؤولون', 'كلمة المرور', 'المساحات: فدان / قيراط / سهم']));
+    expect(titles).toEqual(expect.arrayContaining(['٦. المسؤولون', 'حسابي', 'المساحات: فدان / قيراط / سهم']));
   });
 
   test('the guest guide does not mention admin-only screens', async ({ page }) => {

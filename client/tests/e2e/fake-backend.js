@@ -88,9 +88,10 @@ function filter(rows, params) {
  * Route all Supabase traffic of `page` to the fake backend.
  * role: 'guest' | 'admin' | 'retriever'. Returns a recorder of what the app sent.
  * opts.rpcError: make record_transfer fail with this message (to test error display).
+ * opts.searchRows: rows the search RPC returns; opts.documents: rows of the documents table.
  * opts.tour: true to let the first-time guide appear (it is marked as seen otherwise).
  */
-export async function useFakeBackend(page, { role = 'guest', rpcError = null, tour = false } = {}) {
+export async function useFakeBackend(page, { role = 'guest', rpcError = null, tour = false, searchRows = [], documents = [] } = {}) {
   const db = makeData();
   const sent = { rpc: [], inserts: [], requests: [] };
   // the first-time guide covers the screen; most tests mark it as already seen
@@ -113,7 +114,7 @@ export async function useFakeBackend(page, { role = 'guest', rpcError = null, to
       sent.rpc.push(req.postDataJSON());
       return rpcError ? json(400, { code: 'P0001', message: rpcError }) : json(200, 'tx-new');
     }
-    if (path === 'rpc/search_all') return json(200, []);
+    if (path === 'rpc/search_all') return json(200, searchRows);
     if (path === 'rpc/report_summary') return json(200, { by_branch: [], tx_by_month: [], tx_by_type: [], without_holders: [], top_holders: [], totals: {} });
     if (req.method() !== 'GET') { sent.inserts.push({ table: path, method: req.method(), query: url.search, body: req.postDataJSON() }); return json(req.method() === 'PATCH' ? 204 : 201, null); }
     const params = [...url.searchParams.entries()];
@@ -123,7 +124,7 @@ export async function useFakeBackend(page, { role = 'guest', rpcError = null, to
     else if (path === 'parcels') rows = filter(db.parcels, params);
     else if (path === 'owners') rows = filter(Object.values(db.owners), params).slice(0, 50);
     else if (path === 'current_holdings') rows = filter(holdings(db), params);
-    else if (path === 'documents') rows = [];
+    else if (path === 'documents') rows = filter(documents, params);
     else if (path === 'transactions') {
       const withParcel = db.transactions.map(t => ({ ...t, parcels: db.parcels.find(p => p.id === t.parcel_id) }));
       rows = filter(withParcel, params);

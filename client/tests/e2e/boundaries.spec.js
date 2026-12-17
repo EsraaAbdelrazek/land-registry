@@ -23,7 +23,7 @@ test.describe('Parcel boundaries (حدود القطعة)', () => {
   test('admin adds boundaries to an existing parcel', async ({ page }) => {
     const sent = await useFakeBackend(page, { role: 'admin' });
     await page.goto('/#/parcels/p11');
-    await expect(page.getByText('لم تُسجَّل حدود هذه القطعة بعد.')).toBeVisible();
+    await expect(page.getByText(/لم تُسج.+ل حدود هذه القطعة بعد/)).toBeVisible();
     await page.getByRole('button', { name: '+ إضافة الحدود' }).click();
     const m = page.locator('.modal');
     await m.getByLabel('طول الحد البحري').fill('100');

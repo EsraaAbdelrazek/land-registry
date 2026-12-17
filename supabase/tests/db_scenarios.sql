@@ -162,7 +162,23 @@ begin
     if sqlerrm = 'ACCEPTED' then failed := failed + 1; rep := rep || E'FAIL B2 unknown side name — accepted\n';
     else passed := passed + 1; rep := rep || E'PASS B2 unknown side name rejected\n'; end if; end;
 
-  -- ---------- 5. permissions ----------
+  -- ---------- 5. document text (OCR) search ----------
+  insert into public.documents(parcel_id, doc_type, file_path, file_name, ocr_text)
+    values (p, 'عقد بيع', 'test/' || p || '.jpg', 'x.jpg', 'تم الاتفاق بين السيد زكريا أحمد إبراهيم والسيد TEST-B على بيع');
+  select count(*) into n from public.search_all('احمد ابراهيم', 50) where kind = 'document' and parcel_id = p;
+  if n = 1 then passed := passed + 1; rep := rep || E'PASS O1 staff find a contract by a name written in it (أ/إ/ا treated alike)\n';
+  else failed := failed + 1; rep := rep || E'FAIL O1 document text search found ' || n || E'\n'; end if;
+  update public.documents set ocr_text = 'نص مصحح' where parcel_id = p;
+  select count(*) into n from public.documents where parcel_id = p and ocr_text = 'نص مصحح';
+  if n = 1 then passed := passed + 1; rep := rep || E'PASS O2 admin can correct the document text\n';
+  else failed := failed + 1; rep := rep || E'FAIL O2 admin could not correct the text\n'; end if;
+  begin
+    update public.documents set file_path = 'elsewhere.jpg' where parcel_id = p;
+    failed := failed + 1; rep := rep || E'FAIL O3 admin can change a document''s file path\n';
+  exception when insufficient_privilege then passed := passed + 1; rep := rep || E'PASS O3 only the text of a document can be changed after upload\n'; end;
+  update public.documents set ocr_text = 'زكريا أحمد إبراهيم' where parcel_id = p;
+
+  -- ---------- 6. permissions ----------
   perform set_config('request.jwt.claims', json_build_object('role', 'anon')::text, true);
   perform set_config('role', 'anon', true);
   begin perform public.record_transfer(p,'بيع','2021-01-01','',jsonb_build_array(jsonb_build_object('owner_id',X,'role','مشتري','sahm',1)));
@@ -184,6 +200,10 @@ begin
     if n = 0 then passed := passed + 1; rep := rep || E'PASS P4 guest sees no scanned documents\n';
     else failed := failed + 1; rep := rep || E'FAIL P4 guest can see documents\n'; end if;
   exception when insufficient_privilege then passed := passed + 1; rep := rep || E'PASS P4 guest has no access to scanned documents\n'; end;
+
+  select count(*) into n from public.search_all('زكريا احمد', 50) where kind = 'document';
+  if n = 0 then passed := passed + 1; rep := rep || E'PASS P5 guest search never shows document text\n';
+  else failed := failed + 1; rep := rep || E'FAIL P5 guest search shows document text\n'; end if;
 
   raise exception E'TEST REPORT — % passed, % failed (all changes rolled back)\n%', passed, failed, rep;
 end $$;

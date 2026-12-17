@@ -257,6 +257,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
   const [withContract, setWithContract] = useState(false);
   const [contract, setContract] = useState({ contract_number: '', contract_date: '', notary_office: '', price: '', content: '' });
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
 
   const tt = TRANSFER_TYPES[type];
@@ -298,7 +299,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
         : /not active/.test(m) ? 'القطعة ليست سارية (مقسّمة أو مؤرشفة) ولا يمكن نقل ملكيتها.'
         : /only admins/.test(m) ? 'هذا الإجراء للمسؤولين فقط.' : errMsg(rpcErr));
     }
-    const failed = docs.length ? await uploadDocuments(docs, { transaction_id: txId, parcel_id: parcel.id }) : [];
+    const failed = docs.length ? await uploadDocuments(docs, { transaction_id: txId, parcel_id: parcel.id }, setProgress) : [];
     setBusy(false);
     if (failed.length) {
       alert('تم حفظ نقل الملكية، لكن تعذّر رفع بعض المستندات:\n' + failed.join('\n') + '\nيمكنك إرفاقها لاحقاً من سجل التصرفات.');
@@ -368,7 +369,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
         <label>ملاحظات<textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} /></label>
 
         {error && <div className="error">{error}</div>}
-        <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ نقل الملكية'}</button></div>
+        <div className="row end"><button disabled={busy}>{busy ? (progress || 'جارِ الحفظ…') : 'حفظ نقل الملكية'}</button></div>
       </form>
     </Modal>
   );
