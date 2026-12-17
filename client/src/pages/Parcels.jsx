@@ -96,7 +96,7 @@ export default function Parcels({ isAdmin, staff }) {
         )}
         <div className="seg">
           <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>قائمة</button>
-          <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>🌳 شجرة العائلة</button>
+          <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>🕰 تاريخ القطعة</button>
         </div>
       </div>
       {error && <div className="error">{error}</div>}
@@ -183,16 +183,16 @@ function NewParcel({ branches, onClose, onDone }) {
 }
 
 function FamilyView({ families, number }) {
-  if (!families) return <p className="muted">جارِ تجهيز الشجرة…</p>;
+  if (!families) return <p className="muted">جارِ تجهيز تاريخ القطع…</p>;
   if (!families.list.length) return <p className="muted">{number ? `لا توجد قطعة برقم ${number}.` : 'لا توجد قطع.'}</p>;
   return <>
     <p className="muted small">
-      {number ? `عائلة القطعة رقم ${number}: القطعة الأصلية وكل ما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة.`
-        : 'كل قطعة أصلية وما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة. اكتب رقم قطعة لعرض عائلتها فقط.'}
+      {number ? `تاريخ القطعة رقم ${number}: القطعة الأصلية وكل ما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة.`
+        : 'كل قطعة أصلية وما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة. اكتب رقم قطعة لعرض تاريخها فقط.'}
     </p>
     {families.list.map(f => (
       <div className="card family" key={f.root.id}>
-        <h4>{f.root.branches?.name} — عائلة القطعة {f.root.parcel_number} <span className="muted small">({f.nodes.length} قطعة)</span></h4>
+        <h4>{f.root.branches?.name} — تاريخ القطعة {f.root.parcel_number} <span className="muted small">({f.nodes.length} قطعة)</span></h4>
         <FamilyTree nodes={f.nodes} highlight={families.matches} holders={families.holders} statusLabels={PARCEL_STATUS} />
       </div>
     ))}

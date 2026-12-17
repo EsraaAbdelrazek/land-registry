@@ -10,6 +10,7 @@ import Branches from './pages/Branches.jsx';
 import Users from './pages/Users.jsx';
 import Search from './pages/Search.jsx';
 import Reports from './pages/Reports.jsx';
+import Operations from './pages/Operations.jsx';
 import PrintParcel from './pages/PrintParcel.jsx';
 
 // Read at page load, before Supabase consumes the tokens in an email link
@@ -96,6 +97,7 @@ export default function App() {
   const tabs = [
     ['parcels', 'القطع'],
     ['owners', 'الملاك'],
+    ['operations', 'العمليات'],
     ['branches', 'الفروع'],
     ['reports', 'التقارير'],
     ...(isAdmin ? [['users', 'المسؤولون']] : []),
@@ -106,6 +108,7 @@ export default function App() {
   else if (page === 'owners' && id) view = <OwnerDetail id={id} isAdmin={isAdmin} staff={staff} />;
   else if (page === 'owners') view = <Owners isAdmin={isAdmin} staff={staff} />;
   else if (page === 'branches') view = <Branches isAdmin={isAdmin} />;
+  else if (page === 'operations') view = <Operations />;
   else if (page === 'reports') view = <Reports staff={staff} />;
   else if (page === 'search') view = <Search q={id || ''} />;
   else if (page === 'users' && isAdmin) view = <Users me={profile} />;

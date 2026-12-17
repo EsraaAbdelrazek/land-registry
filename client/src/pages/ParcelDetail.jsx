@@ -181,7 +181,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
       </div>
 
       {lineage.length > 1 && <>
-        <h3>شجرة عائلة القطعة</h3>
+        <h3>تاريخ القطعة — التقسيمات</h3>
         <div className="card">
           <FamilyTree nodes={lineage} highlight={new Set([parcel.id])} holders={familyHolders} statusLabels={PARCEL_STATUS} />
         </div>
@@ -314,7 +314,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
         </div>
 
         <h4>١. من الملاك الحاليين ({tt.from})</h4>
-        {noHolders ? <p className="muted small">لا يوجد ملاك حاليون مسجّلون لهذه القطعة؛ سيُسجَّل المالك الجديد مباشرة.</p> : <>
+        {noHolders ? <p className="muted small">لا يوجد ملاك حاليون مسجّلون لهذه القطعة؛ سيُسجّل المالك الجديد مباشرة.</p> : <>
           <p className="muted small">اكتب المساحة التي تنتقل من كل مالك. من ينقل حصته كلها يصبح «مالكاً سابقاً»، ومن ينقل جزءاً يبقى مالكاً للباقي.</p>
           {givers.map((g, i) => (
             <div className="giver-row" key={g.owner_id}>
