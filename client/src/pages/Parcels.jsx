@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp, nationalIdMap } from '../components.jsx';
+import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp, nationalIdMap, FamilyTree } from '../components.jsx';
 
 export default function Parcels({ isAdmin, staff }) {
   const branches = useBranches();
@@ -10,6 +10,8 @@ export default function Parcels({ isAdmin, staff }) {
   const [status, setStatus] = useState('active');
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
+  const [view, setView] = useState('list'); // list | tree
+  const [families, setFamilies] = useState(null);
 
   async function load() {
     let q = supabase.from('parcels').select('*, branches(name)').order('branch_id').order('parcel_number').limit(500);
@@ -20,7 +22,34 @@ export default function Parcels({ isAdmin, staff }) {
     setError(errMsg(error));
     setRows(data || []);
   }
-  useEffect(() => { load(); }, [branchId, number, status]);
+  useEffect(() => { if (view === 'list') load(); }, [branchId, number, status, view]);
+
+  // Family-tree view: every parcel family (original parcel + all parcels split from it)
+  async function loadFamilies() {
+    setFamilies(null);
+    let q = supabase.from('parcels').select('id, parcel_number, parent_id, root_id, area_feddan, status, branch_id, branches(name)').limit(5000);
+    if (branchId) q = q.eq('branch_id', branchId);
+    const { data, error } = await q;
+    if (error) { setError(errMsg(error)); setFamilies([]); return; }
+    const all = data || [];
+    const matches = new Set(all.filter(p => !number || p.parcel_number === Number(number)).map(p => p.id));
+    const rootOf = (p) => p.root_id || p.id;
+    const wanted = new Set(all.filter(p => matches.has(p.id)).map(rootOf));
+    const groups = {};
+    all.filter(p => wanted.has(rootOf(p))).forEach(p => { (groups[rootOf(p)] ||= []).push(p); });
+    const ids = Object.values(groups).flat().map(p => p.id);
+    const holders = {};
+    for (let i = 0; i < ids.length; i += 300) {
+      const { data: h } = await supabase.from('current_holdings').select('parcel_id, full_name')
+        .in('parcel_id', ids.slice(i, i + 300)).not('owner_id', 'is', null);
+      (h || []).forEach(x => { (holders[x.parcel_id] ||= []).push(x); });
+    }
+    const list = Object.entries(groups).map(([root, nodes]) => ({
+      root: nodes.find(n => n.id === root) || nodes[0], nodes,
+    })).sort((a, b) => (a.root.branch_id - b.root.branch_id) || (a.root.parcel_number - b.root.parcel_number));
+    setFamilies({ list, holders, matches: number ? matches : new Set() });
+  }
+  useEffect(() => { if (view === 'tree') loadFamilies(); }, [branchId, number, view]);
 
   async function exportList() {
     let q = supabase.from('current_holdings').select('*').order('branch_id').order('parcel_number').limit(10000);
@@ -59,13 +88,19 @@ export default function Parcels({ isAdmin, staff }) {
           {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
         <input type="number" placeholder="رقم القطعة" value={number} onChange={e => setNumber(e.target.value)} />
-        <select value={status} onChange={e => setStatus(e.target.value)}>
-          <option value="">كل الحالات</option>
-          {Object.entries(PARCEL_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
+        {view === 'list' && (
+          <select value={status} onChange={e => setStatus(e.target.value)}>
+            <option value="">كل الحالات</option>
+            {Object.entries(PARCEL_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        )}
+        <div className="seg">
+          <button type="button" className={view === 'list' ? 'on' : ''} onClick={() => setView('list')}>قائمة</button>
+          <button type="button" className={view === 'tree' ? 'on' : ''} onClick={() => setView('tree')}>🌳 شجرة العائلة</button>
+        </div>
       </div>
       {error && <div className="error">{error}</div>}
-      {rows === null ? <p className="muted">جارِ التحميل…</p> : rows.length === 0 ? <p className="muted">لا توجد قطع مطابقة.</p> : (
+      {view === 'tree' ? <FamilyView families={families} number={number} /> : rows === null ? <p className="muted">جارِ التحميل…</p> : rows.length === 0 ? <p className="muted">لا توجد قطع مطابقة.</p> : (
         <table>
           <thead><tr><th>الفرع</th><th>رقم القطعة</th><th>المساحة</th><th>الحالة</th><th>أصلها</th></tr></thead>
           <tbody>
@@ -145,4 +180,21 @@ function NewParcel({ branches, onClose, onDone }) {
       </form>
     </Modal>
   );
+}
+
+function FamilyView({ families, number }) {
+  if (!families) return <p className="muted">جارِ تجهيز الشجرة…</p>;
+  if (!families.list.length) return <p className="muted">{number ? `لا توجد قطعة برقم ${number}.` : 'لا توجد قطع.'}</p>;
+  return <>
+    <p className="muted small">
+      {number ? `عائلة القطعة رقم ${number}: القطعة الأصلية وكل ما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة.`
+        : 'كل قطعة أصلية وما تفرّع منها بالتقسيم، مع المالك الحالي لكل قطعة. اكتب رقم قطعة لعرض عائلتها فقط.'}
+    </p>
+    {families.list.map(f => (
+      <div className="card family" key={f.root.id}>
+        <h4>{f.root.branches?.name} — عائلة القطعة {f.root.parcel_number} <span className="muted small">({f.nodes.length} قطعة)</span></h4>
+        <FamilyTree nodes={f.nodes} highlight={families.matches} holders={families.holders} statusLabels={PARCEL_STATUS} />
+      </div>
+    ))}
+  </>;
 }

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { fmtArea, fmtDate } from '../components.jsx';
+import { fmtArea, fmtDate, DocumentsPanel } from '../components.jsx';
 import { OwnerForm } from './Owners.jsx';
 
 export default function OwnerDetail({ id, isAdmin, staff }) {
@@ -30,7 +30,7 @@ export default function OwnerDetail({ id, isAdmin, staff }) {
     <section>
       <a href="#/owners" className="back">→ كل الملاك</a>
       <div className="page-head">
-        <h2>{owner.full_name}</h2>
+        <h2>{owner.full_name} <span className={'badge-st ' + (holdings.length ? 'cur' : 'old')}>{holdings.length ? 'مالك حالي' : 'مالك سابق'}</span></h2>
         {isAdmin && <button className="ghost" onClick={() => setEditing(true)}>تعديل البيانات</button>}
       </div>
       {staff && <div className="cards">
@@ -38,8 +38,14 @@ export default function OwnerDetail({ id, isAdmin, staff }) {
         <div className="card"><div className="label">الهاتف</div><div className="value" dir="ltr">{owner.phone || '—'}</div></div>
         <div className="card"><div className="label">العنوان</div><div className="value">{owner.address || '—'}</div></div>
       </div>}
-      <h3>الحيازات الحالية <span className="muted small">({holdings.length} قطعة — {fmtArea(holdings.reduce((s, h) => s + Number(h.share_feddan || 0), 0))})</span></h3>
-      {holdings.length === 0 ? <p className="muted">لا يحوز حالياً أي قطعة سارية.</p> : (
+      {staff && <>
+        <h3>مستندات المالك <span className="muted small">(صورة البطاقة، توكيلات…)</span></h3>
+        <div className="card"><DocumentsPanel where={{ owner_id: id }} isAdmin={isAdmin} defaultType="صورة بطاقة" /></div>
+        <ContractDocs ownerId={id} isAdmin={isAdmin} />
+      </>}
+
+      <h3>القطع المملوكة حالياً <span className="muted small">({holdings.length} قطعة — {fmtArea(holdings.reduce((s, h) => s + Number(h.share_feddan || 0), 0))})</span></h3>
+      {holdings.length === 0 ? <p className="muted">لا يملك حالياً أي قطعة سارية (مالك سابق).</p> : (
         <table>
           <thead><tr><th>الفرع</th><th>رقم القطعة</th><th>مساحة القطعة</th><th>الصفة</th><th>الحصة</th><th>منذ</th></tr></thead>
           <tbody>{holdings.map(h => (
@@ -68,4 +74,27 @@ export default function OwnerDetail({ id, isAdmin, staff }) {
       {editing && <OwnerForm owner={owner} onClose={() => setEditing(false)} onDone={() => { setEditing(false); load(); }} />}
     </section>
   );
+}
+
+/** Contract / deed images of every transaction this owner was a party to. */
+function ContractDocs({ ownerId, isAdmin }) {
+  const [txIds, setTxIds] = useState(null);
+  useEffect(() => {
+    supabase.from('transaction_parties').select('transaction_id, transactions(type, transaction_date, parcels(parcel_number))')
+      .eq('owner_id', ownerId).then(({ data }) => {
+        const seen = new Map();
+        (data || []).forEach(r => { if (!seen.has(r.transaction_id)) seen.set(r.transaction_id, r.transactions); });
+        setTxIds([...seen.entries()]);
+      });
+  }, [ownerId]);
+  if (!txIds || !txIds.length) return null;
+  return <>
+    <h3>عقود ومستندات تصرفاته</h3>
+    {txIds.map(([txId, t]) => (
+      <div className="card tx" key={txId}>
+        <div className="tx-head"><b>{t?.type} — قطعة {t?.parcels?.parcel_number}</b><span className="muted">{fmtDate(t?.transaction_date)}</span></div>
+        <DocumentsPanel where={{ transaction_id: txId }} isAdmin={false} emptyText="لا توجد مستندات مرفقة بهذا التصرف." />
+      </div>
+    ))}
+  </>;
 }

@@ -8,7 +8,7 @@ export default function Owners({ isAdmin, staff }) {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState(null);
   const [holdings, setHoldings] = useState({}); // owner_id -> current holdings
-  const [onlyHolders, setOnlyHolders] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('all'); // all | current | former
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
 
@@ -39,7 +39,9 @@ export default function Owners({ isAdmin, staff }) {
   }
   useEffect(() => { const t = setTimeout(load, 300); return () => clearTimeout(t); }, [q]);
 
-  const shown = (rows || []).filter(o => !onlyHolders || holdings[o.id]?.length);
+  const isCurrent = (o) => (holdings[o.id] || []).length > 0;
+  const shown = (rows || []).filter(o => statusFilter === 'all' || (statusFilter === 'current') === isCurrent(o));
+  const counts = { current: (rows || []).filter(isCurrent).length, former: (rows || []).filter(o => !isCurrent(o)).length };
 
   function exportOwners() {
     return exportExcel(`الملاك-${todayStamp()}.xlsx`, 'الملاك', shown, [
@@ -49,6 +51,7 @@ export default function Owners({ isAdmin, staff }) {
         { header: 'الهاتف', value: o => o.phone || '', width: 16 },
         { header: 'العنوان', value: o => o.address || '', width: 26 },
       ] : []),
+      { header: 'الحالة', value: o => isCurrent(o) ? 'مالك حالي' : 'مالك سابق', width: 12 },
       { header: 'عدد القطع', value: o => (holdings[o.id] || []).length, type: Number, width: 11 },
       { header: 'إجمالي الحيازة (فدان)', value: o => sum(holdings[o.id] || []), type: Number, width: 20 },
       { header: 'القطع (الفرع - رقم القطعة: الحصة)', width: 50,
@@ -67,18 +70,23 @@ export default function Owners({ isAdmin, staff }) {
       </div>
       <div className="filters">
         <input className="wide" placeholder={staff ? 'ابحث بالاسم أو الرقم القومي أو الهاتف' : 'ابحث بالاسم'} value={q} onChange={e => setQ(e.target.value)} />
-        <label className="check inline"><input type="checkbox" checked={onlyHolders} onChange={e => setOnlyHolders(e.target.checked)} /> من يحوزون أرضاً حالياً فقط</label>
+        <div className="seg">
+          <button type="button" className={statusFilter === 'all' ? 'on' : ''} onClick={() => setStatusFilter('all')}>الكل</button>
+          <button type="button" className={statusFilter === 'current' ? 'on' : ''} onClick={() => setStatusFilter('current')}>الملاك الحاليون ({counts.current})</button>
+          <button type="button" className={statusFilter === 'former' ? 'on' : ''} onClick={() => setStatusFilter('former')}>الملاك السابقون ({counts.former})</button>
+        </div>
       </div>
       {error && <div className="error">{error}</div>}
       {rows === null ? <p className="muted">جارِ التحميل…</p> : shown.length === 0 ? <p className="muted">لا توجد نتائج.</p> : (
         <table>
-          <thead><tr><th>الاسم</th>{staff && <><th>الرقم القومي</th><th>الهاتف</th></>}<th>القطع التي يحوزها حالياً</th><th>إجمالي الحيازة</th></tr></thead>
+          <thead><tr><th>الاسم</th>{staff && <><th>الرقم القومي</th><th>الهاتف</th></>}<th>الحالة</th><th>القطع التي يملكها حالياً</th><th>إجمالي الملكية</th></tr></thead>
           <tbody>{shown.map(o => {
             const hs = holdings[o.id] || [];
             return (
-              <tr key={o.id} className="clickable" onClick={() => go('owners/' + o.id)}>
+              <tr key={o.id} className={'clickable' + (hs.length ? '' : ' old-row')} onClick={() => go('owners/' + o.id)}>
                 <td>{o.full_name}</td>
                 {staff && <><td>{o.national_id}</td><td dir="ltr" className="right">{o.phone || '—'}</td></>}
+                <td><span className={'badge-st ' + (hs.length ? 'cur' : 'old')}>{hs.length ? 'مالك حالي' : 'مالك سابق'}</span></td>
                 <td>{hs.length === 0 ? <span className="muted">—</span> : (
                   <div className="chips">{hs.map(h => (
                     <a key={h.parcel_id + h.role} className="chip" href={'#/parcels/' + h.parcel_id}

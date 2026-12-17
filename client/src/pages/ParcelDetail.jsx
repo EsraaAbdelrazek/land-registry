@@ -1,58 +1,99 @@
 import React, { useEffect, useState } from 'react';
-import { supabase, errMsg, TX_TYPES, PARTY_ROLES, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton } from '../components.jsx';
+import { supabase, errMsg, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
+import {
+  Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton,
+  DocPicker, DocumentsPanel, uploadDocuments, FamilyTree, ownershipPeriods,
+} from '../components.jsx';
+
+// How each kind of transfer labels the giving and receiving sides, and its usual document
+const TRANSFER_TYPES = {
+  'بيع':   { from: 'بائع',   to: 'مشتري',    doc: 'عقد بيع',     verb: 'باع' },
+  'ميراث': { from: 'مورّث',  to: 'وارث',     doc: 'إعلام وراثة', verb: 'ورّث' },
+  'هبة':   { from: 'واهب',   to: 'موهوب له', doc: 'عقد هبة',     verb: 'وهب' },
+  'أخرى':  { from: 'متنازل', to: 'مالك',     doc: 'أخرى',        verb: 'نقل' },
+};
+const EPS = 1e-6;
 
 export default function ParcelDetail({ id, isAdmin, staff }) {
   const [parcel, setParcel] = useState(null);
   const [txs, setTxs] = useState([]);
+  const [ancestorTxs, setAncestorTxs] = useState([]);
   const [children, setChildren] = useState([]);
   const [parent, setParent] = useState(null);
+  const [lineage, setLineage] = useState([]);
+  const [familyHolders, setFamilyHolders] = useState({});
   const [error, setError] = useState('');
   const [modal, setModal] = useState(null);
-  const [lineage, setLineage] = useState([]);
   const [asOf, setAsOf] = useState('');
+  const [reload, setReload] = useState(0);
+
+  const ownerCols = staff ? 'id, full_name, national_id' : 'id, full_name';
+  const txSelect = `*, transaction_parties(*, owners(${ownerCols})), contracts(*)`;
 
   async function load() {
     const { data: p, error } = await supabase.from('parcels').select('*, branches(name)').eq('id', id).maybeSingle();
     if (error || !p) { setError(error ? errMsg(error) : 'القطعة غير موجودة'); return; }
     setParcel(p);
     const rootId = p.root_id || p.id;
-    const [{ data: t }, { data: c }, par, { data: fam }] = await Promise.all([
-      supabase.from('transactions')
-        .select(`*, transaction_parties(*, owners(${staff ? 'id, full_name, national_id' : 'id, full_name'})), contracts(*)`)
+    const [{ data: t }, { data: c }, { data: fam }] = await Promise.all([
+      supabase.from('transactions').select(txSelect)
         .eq('parcel_id', id).order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
       supabase.from('parcels').select('*').eq('parent_id', id).order('parcel_number'),
-      p.parent_id ? supabase.from('parcels').select('id, parcel_number').eq('id', p.parent_id).maybeSingle() : Promise.resolve({ data: null }),
       supabase.from('parcels').select('id, parcel_number, parent_id, area_feddan, status').or(`root_id.eq.${rootId},id.eq.${rootId}`),
     ]);
-    setTxs(t || []); setChildren(c || []); setParent(par.data); setLineage(fam || []);
+    const family = fam || [];
+    setTxs(t || []); setChildren(c || []); setLineage(family);
+    setParent(p.parent_id ? family.find(f => f.id === p.parent_id) || null : null);
+
+    // Ancestors (parent, grandparent, ...) for the full history before this parcel was split off
+    const byId = Object.fromEntries(family.map(f => [f.id, f]));
+    const anc = [];
+    for (let cur = byId[p.parent_id]; cur; cur = byId[cur.parent_id]) anc.push(cur);
+    if (anc.length) {
+      const { data: at } = await supabase.from('transactions').select(txSelect)
+        .in('parcel_id', anc.map(a => a.id)).order('transaction_date').order('created_at');
+      setAncestorTxs((at || []).map(x => ({ ...x, _parcel: byId[x.parcel_id]?.parcel_number })));
+    } else setAncestorTxs([]);
+
+    if (family.length > 1) {
+      const { data: h } = await supabase.from('current_holdings').select('parcel_id, full_name, owner_id')
+        .in('parcel_id', family.map(f => f.id)).not('owner_id', 'is', null);
+      const m = {}; (h || []).forEach(x => { (m[x.parcel_id] ||= []).push(x); });
+      setFamilyHolders(m);
+    }
   }
-  useEffect(() => { load(); }, [id]);
+  useEffect(() => { load(); }, [id, reload]);
 
   if (error) return <div className="error">{error}</div>;
   if (!parcel) return <p className="muted">جارِ التحميل…</p>;
 
   const { holders } = holdersAt(txs, null, HOLDER_ROLES);
   const past = asOf ? holdersAt(txs, asOf, HOLDER_ROLES) : null;
-  const chain = [...txs].reverse(); // oldest first
+  const ownChain = [...txs].reverse().map(t => ({ ...t, _parcel: parcel.parcel_number }));
+  const fullChain = [...ancestorTxs, ...ownChain];
+  const periods = ownershipPeriods(fullChain, HOLDER_ROLES);
+  const hasAncestors = ancestorTxs.length > 0;
 
   async function exportHistory() {
-    const rows = chain.flatMap(t => t.transaction_parties.length ? t.transaction_parties.map(x => ({ t, x })) : [{ t, x: null }]);
-    await exportExcel(`قطعة-${parcel.parcel_number}-${parcel.branches?.name || ''}.xlsx`, 'سجل التصرفات', rows, [
-      { header: 'التاريخ', value: r => r.t.transaction_date, width: 12 },
-      { header: 'نوع التصرف', value: r => r.t.type, width: 14 },
-      { header: 'الاسم', value: r => r.x?.owners?.full_name || '', width: 28 },
-      ...(staff ? [{ header: 'الرقم القومي', value: r => r.x?.owners?.national_id || '', width: 18 }] : []),
-      { header: 'الصفة', value: r => r.x?.role || '', width: 12 },
-      { header: 'المساحة (فدان)', value: r => r.x ? Number(r.x.area_feddan) : null, type: Number, width: 14 },
-      { header: 'ملاحظات', value: r => r.t.notes || '', width: 40 },
+    await exportExcel(`تسلسل-ملكية-قطعة-${parcel.parcel_number}.xlsx`, 'تسلسل الملكية', periods, [
+      ...(hasAncestors ? [{ header: 'القطعة', value: p => p.parcel, width: 10 }] : []),
+      { header: 'المالك', value: p => p.owner?.full_name || '', width: 28 },
+      ...(staff ? [{ header: 'الرقم القومي', value: p => p.owner?.national_id || '', width: 18 }] : []),
+      { header: 'المساحة (فدان)', value: p => p.share, type: Number, width: 14 },
+      { header: 'من تاريخ', value: p => p.from, width: 12 },
+      { header: 'سبب التملك', value: p => p.via, width: 20 },
+      { header: 'إلى تاريخ', value: p => p.to || 'حتى الآن', width: 12 },
+      { header: 'سبب الانتهاء', value: p => p.end || '', width: 20 },
+      { header: 'الحالة', value: p => p.current ? 'مالك حالي' : 'مالك سابق', width: 12 },
     ]);
   }
 
   async function setStatus(status) {
     const { error } = await supabase.from('parcels').update({ status }).eq('id', id);
-    if (error) alert(errMsg(error)); else load();
+    if (error) alert(errMsg(error)); else setReload(r => r + 1);
   }
+
+  const done = () => { setModal(null); setReload(r => r + 1); };
 
   return (
     <section>
@@ -62,7 +103,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         <div className="row">
           <a className="btn ghost" href={'#/print/' + parcel.id} target="_blank" rel="noopener">🖨 بيان ملكية</a>
           {isAdmin && parcel.status === 'active' && <>
-            <button onClick={() => setModal('tx')}>+ تسجيل تصرف</button>
+            <button onClick={() => setModal('transfer')}>⇄ نقل ملكية</button>
             <button className="ghost" onClick={() => setModal('split')}>تقسيم القطعة</button>
           </>}
         </div>
@@ -83,8 +124,8 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </div>
       </div>
 
-      <h3>الحائزون الحاليون</h3>
-      {holders.length === 0 ? <p className="muted">لا يوجد حائزون مسجّلون.</p> : (
+      <h3>الملاك الحاليون</h3>
+      {holders.length === 0 ? <p className="muted">لا يوجد ملاك مسجّلون حالياً.</p> : (
         <table>
           <thead><tr><th>الاسم</th>{staff && <th>الرقم القومي</th>}<th>الصفة</th><th>الحصة</th></tr></thead>
           <tbody>{holders.map(h => (
@@ -95,7 +136,33 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </table>
       )}
 
-      <h3>الحائزون في تاريخ معيّن</h3>
+      {periods.length > 0 && <>
+        <div className="page-head section-head">
+          <h3>تسلسل الملكية — كل الملاك من أول تسجيل حتى الآن</h3>
+          <ExportButton onExport={exportHistory} />
+        </div>
+        {hasAncestors && <p className="muted small">يشمل تاريخ القطعة الأم قبل التقسيم.</p>}
+        <table>
+          <thead><tr>
+            {hasAncestors && <th>القطعة</th>}
+            <th>المالك</th><th>المساحة</th><th>من</th><th>سبب التملك</th><th>إلى</th><th>سبب الانتهاء</th><th>الحالة</th>
+          </tr></thead>
+          <tbody>{periods.map((p, i) => (
+            <tr key={i} className={p.current ? 'current-row' : 'old-row'}>
+              {hasAncestors && <td>{p.parcel}</td>}
+              <td><a href={'#/owners/' + p.owner_id}>{p.owner?.full_name}</a></td>
+              <td>{fmtArea(p.share)}</td>
+              <td>{fmtDate(p.from)}</td>
+              <td>{p.via}</td>
+              <td>{p.to ? fmtDate(p.to) : <b>حتى الآن</b>}</td>
+              <td>{p.end || '—'}</td>
+              <td><span className={'badge-st ' + (p.current ? 'cur' : 'old')}>{p.current ? 'مالك حالي' : 'مالك سابق'}</span></td>
+            </tr>))}
+          </tbody>
+        </table>
+      </>}
+
+      <h3>الملاك في تاريخ معيّن</h3>
       <div className="card">
         <div className="row">
           <label className="inline">اختر التاريخ
@@ -105,7 +172,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </div>
         {past && (past.tx ? <>
           <p className="muted small">بحسب آخر تصرف حتى هذا التاريخ: <b>{past.tx.type}</b> بتاريخ {fmtDate(past.tx.transaction_date)}</p>
-          {past.holders.length === 0 ? <p className="muted">لا يوجد حائزون مسجّلون في هذا التاريخ.</p> : (
+          {past.holders.length === 0 ? <p className="muted">لا يوجد ملاك مسجّلون في هذا التاريخ.</p> : (
             <ul className="parties">{past.holders.map(h => (
               <li key={h.id}><span className="tag">{h.role}</span> <a href={'#/owners/' + h.owner_id}>{h.owners?.full_name}</a> — {fmtArea(h.area_feddan)}</li>
             ))}</ul>
@@ -113,33 +180,11 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </> : <p className="muted">لا توجد تصرفات مسجّلة على القطعة قبل هذا التاريخ.</p>)}
       </div>
 
-      {chain.length > 0 && <>
-        <div className="page-head section-head">
-          <h3>سلسلة الملكية</h3>
-          <ExportButton onExport={exportHistory} />
-        </div>
-        <table>
-          <thead><tr><th>من</th><th>إلى</th><th>السبب</th><th>الحائزون خلال الفترة</th></tr></thead>
-          <tbody>{chain.map((t, i) => {
-            const next = chain[i + 1];
-            const hs = t.transaction_parties.filter(x => HOLDER_ROLES.includes(x.role));
-            return (
-              <tr key={t.id} className={!next ? 'current-row' : ''}>
-                <td>{fmtDate(t.transaction_date)}</td>
-                <td>{next ? fmtDate(next.transaction_date) : <b>حتى الآن</b>}</td>
-                <td>{t.type}</td>
-                <td>{hs.length ? hs.map(h => (
-                  <div key={h.id}><a href={'#/owners/' + h.owner_id}>{h.owners?.full_name}</a> <span className="muted small">({fmtArea(h.area_feddan)})</span></div>
-                )) : <span className="muted">—</span>}</td>
-              </tr>
-            );
-          })}</tbody>
-        </table>
-      </>}
-
       {lineage.length > 1 && <>
-        <h3>شجرة التقسيم</h3>
-        <div className="card tree"><Tree nodes={lineage} parentId={null} currentId={parcel.id} /></div>
+        <h3>شجرة عائلة القطعة</h3>
+        <div className="card">
+          <FamilyTree nodes={lineage} highlight={new Set([parcel.id])} holders={familyHolders} statusLabels={PARCEL_STATUS} />
+        </div>
       </>}
 
       {children.length > 0 && <>
@@ -154,7 +199,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
         </table>
       </>}
 
-      <h3>سجل التصرفات</h3>
+      <h3>سجل التصرفات والمستندات</h3>
       {txs.length === 0 ? <p className="muted">لا توجد تصرفات.</p> : txs.map(t => (
         <div className="card tx" key={t.id}>
           <div className="tx-head"><b>{t.type}</b><span className="muted">{fmtDate(t.transaction_date)}</span></div>
@@ -173,77 +218,138 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
               {c.content && <p className="small">{c.content}</p>}
             </div>
           ))}
+          {staff && <DocumentsPanel where={{ transaction_id: t.id }} link={{ transaction_id: t.id, parcel_id: parcel.id }}
+            isAdmin={isAdmin} defaultType={TRANSFER_TYPES[t.type]?.doc || 'أخرى'} compact />}
         </div>
       ))}
 
-      {modal === 'tx' && <NewTransaction parcel={parcel} holders={holders} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
-      {modal === 'split' && <SplitParcel parcel={parcel} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
+      {modal === 'transfer' && <TransferForm parcel={parcel} holders={holders} onClose={() => setModal(null)} onDone={done} />}
+      {modal === 'split' && <SplitParcel parcel={parcel} onClose={() => setModal(null)} onDone={done} />}
     </section>
   );
 }
 
-function NewTransaction({ parcel, holders, onClose, onDone }) {
+/** Transfer ownership (sale, inheritance, gift...): current owners give all or part of their share to new owners. */
+function TransferForm({ parcel, holders, onClose, onDone }) {
+  // merge rows of the same owner (e.g. "مالك" + "وارث") into one share
+  const merged = Object.values(holders.reduce((m, h) => {
+    const k = h.owner_id;
+    m[k] = m[k] ? { ...m[k], share: m[k].share + Number(h.area_feddan) } : { owner: h.owners, owner_id: k, share: Number(h.area_feddan) };
+    return m;
+  }, {}));
+
   const [type, setType] = useState('بيع');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
-  const [parties, setParties] = useState(() => [
-    ...holders.map(h => ({ owner: h.owners, role: 'بائع', area: String(h.area_feddan) })),
-    { owner: null, role: 'مشتري', area: '' },
-  ]);
+  const [givers, setGivers] = useState(merged.map(g => ({ ...g, out: merged.length === 1 ? String(g.share) : '' })));
+  const [receivers, setReceivers] = useState([{ owner: null, area: '' }]);
+  const [docs, setDocs] = useState([]);
   const [withContract, setWithContract] = useState(false);
   const [contract, setContract] = useState({ contract_number: '', contract_date: '', notary_office: '', price: '', content: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const upd = (i, k, v) => setParties(parties.map((x, j) => j === i ? { ...x, [k]: v } : x));
-  const heldAfter = parties.filter(p => HOLDER_ROLES.includes(p.role)).reduce((s, p) => s + (Number(p.area) || 0), 0);
+  const tt = TRANSFER_TYPES[type];
+  const totalOut = givers.reduce((s, g) => s + (Number(g.out) || 0), 0);
+  const totalIn = receivers.reduce((s, r) => s + (Number(r.area) || 0), 0);
+  const noHolders = givers.length === 0;
+  const balanced = noHolders ? totalIn > 0 && totalIn <= Number(parcel.area_feddan) + EPS : totalOut > 0 && Math.abs(totalIn - totalOut) < EPS;
+
+  const updG = (i, v) => setGivers(givers.map((g, j) => j === i ? { ...g, out: v } : g));
+  const updR = (i, k, v) => setReceivers(receivers.map((r, j) => j === i ? { ...r, [k]: v } : r));
+
+  function changeType(t) {
+    setType(t);
+    setDocs(docs.map(d => ({ ...d, doc_type: TRANSFER_TYPES[t].doc })));
+  }
 
   async function save(e) {
     e.preventDefault();
     setError('');
-    if (parties.some(p => !p.owner)) return setError('اختر الشخص لكل سطر');
-    if (heldAfter - Number(parcel.area_feddan) > 1e-6) return setError(`مجموع حصص الحائزين بعد التصرف (${heldAfter}) أكبر من مساحة القطعة`);
+    if (givers.some(g => (Number(g.out) || 0) - g.share > EPS)) return setError('لا يمكن نقل مساحة أكبر من حصة المالك.');
+    if (receivers.some(r => !r.owner)) return setError('اختر المالك الجديد في كل سطر (أضفه أولاً من صفحة الملاك إن لم يكن موجوداً).');
+    if (!balanced) return setError(noHolders
+      ? 'أدخل مساحة المالك الجديد (لا تزيد عن مساحة القطعة).'
+      : `المساحة المنقولة (${totalOut}) يجب أن تساوي مجموع مساحات الملاك الجدد (${totalIn}).`);
+
+    const parties = [];
+    for (const g of givers) {
+      const out = Number(g.out) || 0;
+      const keep = g.share - out;
+      if (out > EPS) parties.push({ owner_id: g.owner_id, role: tt.from, area: out });
+      if (keep > EPS) parties.push({ owner_id: g.owner_id, role: 'مالك', area: Number(keep.toFixed(6)) });
+    }
+    for (const r of receivers) parties.push({ owner_id: r.owner.id, role: tt.to, area: Number(r.area) });
+
     setBusy(true);
-    const txId = crypto.randomUUID();
-    let r = await supabase.from('transactions').insert({ id: txId, parcel_id: parcel.id, type, transaction_date: date, notes: notes || null });
-    if (!r.error) r = await supabase.from('transaction_parties').insert(parties.map(p => ({ transaction_id: txId, owner_id: p.owner.id, role: p.role, area_feddan: Number(p.area) })));
-    if (!r.error && withContract) r = await supabase.from('contracts').insert({
-      transaction_id: txId,
-      contract_number: contract.contract_number || null,
-      contract_date: contract.contract_date || null,
-      notary_office: contract.notary_office || null,
-      price: contract.price ? Number(contract.price) : null,
-      content: contract.content || null,
+    const { data: txId, error: rpcErr } = await supabase.rpc('record_transfer', {
+      p_parcel_id: parcel.id, p_type: type, p_date: date, p_notes: notes,
+      p_parties: parties, p_contract: withContract ? contract : null,
     });
+    if (rpcErr) {
+      setBusy(false);
+      const m = rpcErr.message || '';
+      return setError(/exceeds parcel area/.test(m) ? 'مجموع مساحات الملاك بعد النقل أكبر من مساحة القطعة.'
+        : /not active/.test(m) ? 'القطعة ليست سارية (مقسّمة أو مؤرشفة) ولا يمكن نقل ملكيتها.'
+        : /only admins/.test(m) ? 'هذا الإجراء للمسؤولين فقط.' : errMsg(rpcErr));
+    }
+    const failed = docs.length ? await uploadDocuments(docs, { transaction_id: txId, parcel_id: parcel.id }) : [];
     setBusy(false);
-    if (r.error) return setError(errMsg(r.error));
+    if (failed.length) {
+      alert('تم حفظ نقل الملكية، لكن تعذّر رفع بعض المستندات:\n' + failed.join('\n') + '\nيمكنك إرفاقها لاحقاً من سجل التصرفات.');
+    }
     onDone();
   }
 
   return (
-    <Modal title={`تسجيل تصرف على القطعة ${parcel.parcel_number}`} onClose={onClose}>
+    <Modal title={`نقل ملكية — القطعة ${parcel.parcel_number} (${parcel.area_feddan} فدان)`} onClose={onClose}>
       <form onSubmit={save}>
         <div className="grid2">
-          <label>نوع التصرف
-            <select value={type} onChange={e => setType(e.target.value)}>{TX_TYPES.filter(t => t !== 'تقسيم').map(t => <option key={t}>{t}</option>)}</select>
+          <label>نوع النقل
+            <select value={type} onChange={e => changeType(e.target.value)}>
+              {Object.keys(TRANSFER_TYPES).map(t => <option key={t}>{t}</option>)}
+            </select>
           </label>
           <label>التاريخ<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
         </div>
-        <label>ملاحظات<textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} /></label>
-        <h4>الأطراف</h4>
-        <p className="muted small">سجّل كل من يحوز الأرض بعد التصرف بصفة «مالك» أو «مشتري» أو «وارث» أو «موهوب له» — هؤلاء يظهرون كحائزين حاليين.</p>
-        {parties.map((p, i) => (
+
+        <h4>١. من الملاك الحاليين ({tt.from})</h4>
+        {noHolders ? <p className="muted small">لا يوجد ملاك حاليون مسجّلون لهذه القطعة؛ سيُسجَّل المالك الجديد مباشرة.</p> : <>
+          <p className="muted small">اكتب المساحة التي تنتقل من كل مالك. من ينقل حصته كلها يصبح «مالكاً سابقاً»، ومن ينقل جزءاً يبقى مالكاً للباقي.</p>
+          {givers.map((g, i) => (
+            <div className="giver-row" key={g.owner_id}>
+              <div><b>{g.owner?.full_name}</b> <span className="muted small">— حصته {fmtArea(g.share)}</span></div>
+              <input type="number" step="any" min="0" max={g.share} placeholder="المساحة المنقولة" value={g.out} onChange={e => updG(i, e.target.value)} />
+              <span className="muted small">
+                {(Number(g.out) || 0) > EPS
+                  ? (g.share - (Number(g.out) || 0) > EPS ? `يبقى له ${fmtArea(g.share - Number(g.out))}` : 'يصبح مالكاً سابقاً')
+                  : 'لا يتغيّر'}
+              </span>
+              <button type="button" className="ghost small" onClick={() => updG(i, String(g.share))}>الحصة كلها</button>
+            </div>
+          ))}
+        </>}
+
+        <h4>٢. إلى الملاك الجدد ({tt.to})</h4>
+        {receivers.map((r, i) => (
           <div className="party-row" key={i}>
-            <OwnerPicker value={p.owner} onChange={v => upd(i, 'owner', v)} />
-            <select value={p.role} onChange={e => upd(i, 'role', e.target.value)}>{PARTY_ROLES.map(r => <option key={r}>{r}</option>)}</select>
-            <input type="number" step="any" min="0" placeholder="المساحة (فدان)" value={p.area} onChange={e => upd(i, 'area', e.target.value)} required />
-            <button type="button" className="ghost small" onClick={() => setParties(parties.filter((_, j) => j !== i))}>حذف</button>
+            <OwnerPicker value={r.owner} onChange={v => updR(i, 'owner', v)} />
+            <input type="number" step="any" min="0" placeholder="المساحة (فدان)" value={r.area} onChange={e => updR(i, 'area', e.target.value)} required />
+            <span />
+            {receivers.length > 1 && <button type="button" className="ghost small" onClick={() => setReceivers(receivers.filter((_, j) => j !== i))}>حذف</button>}
           </div>
         ))}
-        <button type="button" className="ghost small" onClick={() => setParties([...parties, { owner: null, role: 'مشتري', area: '' }])}>+ طرف آخر</button>
-        <p className="muted small">مجموع حصص الحائزين بعد التصرف: {heldAfter} من {parcel.area_feddan} فدان</p>
+        <button type="button" className="ghost small" onClick={() => setReceivers([...receivers, { owner: null, area: '' }])}>+ مالك جديد آخر</button>
+        <div className="sum-line">
+          {!noHolders && <span>المنقول: {fmtArea(totalOut)}</span>}
+          <span>للملاك الجدد: {fmtArea(totalIn)}</span>
+          {(totalOut > 0 || totalIn > 0) && <span className={balanced ? 'ok' : 'bad'}>{balanced ? '✓ متوازن' : '✗ غير متوازن'}</span>}
+        </div>
 
-        <label className="check"><input type="checkbox" checked={withContract} onChange={e => setWithContract(e.target.checked)} /> إضافة بيانات العقد</label>
+        <h4>٣. المستندات ({tt.doc} وغيره)</h4>
+        <DocPicker items={docs} onChange={setDocs} defaultType={tt.doc} />
+
+        <label className="check"><input type="checkbox" checked={withContract} onChange={e => setWithContract(e.target.checked)} /> إضافة بيانات العقد (رقم، مكتب الشهر العقاري، الثمن)</label>
         {withContract && (
           <div className="grid2">
             <label>رقم العقد<input value={contract.contract_number} onChange={e => setContract({ ...contract, contract_number: e.target.value })} /></label>
@@ -253,8 +359,10 @@ function NewTransaction({ parcel, holders, onClose, onDone }) {
             <label className="span2">نص العقد / ملخصه<textarea rows={3} value={contract.content} onChange={e => setContract({ ...contract, content: e.target.value })} /></label>
           </div>
         )}
+        <label>ملاحظات<textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} /></label>
+
         {error && <div className="error">{error}</div>}
-        <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ التصرف'}</button></div>
+        <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ نقل الملكية'}</button></div>
       </form>
     </Modal>
   );
@@ -271,7 +379,7 @@ function SplitParcel({ parcel, onClose, onDone }) {
   async function save(e) {
     e.preventDefault();
     setError('');
-    if (Math.abs(total - Number(parcel.area_feddan)) > 1e-6) return setError(`مجموع مساحات القطع الجديدة (${total}) يجب أن يساوي مساحة القطعة الأصلية (${parcel.area_feddan})`);
+    if (Math.abs(total - Number(parcel.area_feddan)) > EPS) return setError(`مجموع مساحات القطع الجديدة (${total}) يجب أن يساوي مساحة القطعة الأصلية (${parcel.area_feddan})`);
     const nums = parts.map(p => Number(p.number));
     if (new Set(nums).size !== nums.length) return setError('أرقام القطع الجديدة مكررة');
     setBusy(true);
@@ -316,23 +424,5 @@ function SplitParcel({ parcel, onClose, onDone }) {
         <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'تنفيذ التقسيم'}</button></div>
       </form>
     </Modal>
-  );
-}
-
-function Tree({ nodes, parentId, currentId }) {
-  const level = nodes.filter(n => (n.parent_id || null) === parentId).sort((a, b) => a.parcel_number - b.parcel_number);
-  if (!level.length) return null;
-  return (
-    <ul>
-      {level.map(n => (
-        <li key={n.id}>
-          <a href={'#/parcels/' + n.id} className={n.id === currentId ? 'tree-current' : ''}>
-            قطعة {n.parcel_number}
-          </a>
-          <span className="muted small"> — {fmtArea(n.area_feddan)} — {PARCEL_STATUS[n.status] || n.status}</span>
-          <Tree nodes={nodes} parentId={n.id} currentId={currentId} />
-        </li>
-      ))}
-    </ul>
   );
 }
