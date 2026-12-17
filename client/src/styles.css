@@ -98,12 +98,12 @@ tr.pending td { background: var(--warn-soft); }
 .info { background: var(--primary-soft); color: var(--primary); padding: 8px 12px; border-radius: 8px; }
 
 .overlay { position: fixed; inset: 0; background: rgba(20,30,20,.45); display: grid; place-items: center; padding: 16px; z-index: 50; }
-.modal { background: var(--surface); border-radius: 12px; width: 100%; max-width: 720px; max-height: 90vh; overflow: auto; padding: 18px 20px; }
+.modal { background: var(--surface); border-radius: 12px; width: 100%; max-width: 860px; max-height: 90vh; overflow: auto; padding: 18px 20px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .modal-head h3 { margin: 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .span2 { grid-column: span 2; }
-.party-row { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 8px; align-items: start; margin-bottom: 8px; }
+.party-row { display: grid; grid-template-columns: 2fr auto 1fr auto; gap: 8px; align-items: start; margin-bottom: 8px; }
 
 .picker { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .dropdown { position: absolute; top: 100%; inset-inline: 0; z-index: 5; list-style: none; margin: 2px 0 0; padding: 4px; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.08); }
@@ -175,7 +175,7 @@ a.btn.small, label.btn.small { padding: 4px 10px; font-size: .85rem; }
 .doc img { width: 100%; height: 100px; object-fit: cover; border-radius: 6px; display: block; }
 .docicon { height: 100px; display: grid; place-items: center; background: #f0f0e8; border-radius: 6px; font-weight: 700; color: var(--danger); }
 .doccap { display: flex; flex-direction: column; font-size: .8rem; overflow-wrap: anywhere; }
-.giver-row { display: grid; grid-template-columns: 2fr 1fr 1.2fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.giver-row { display: grid; grid-template-columns: 1.6fr auto 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .sum-line { display: flex; gap: 16px; flex-wrap: wrap; font-size: .9rem; margin: 6px 0; }
 .sum-line .ok { color: var(--primary); font-weight: 600; }
 .sum-line .bad { color: var(--danger); font-weight: 600; }
@@ -205,3 +205,28 @@ label.btn:hover { border-color: var(--primary); }
 .typebadge.gift, .typechip.gift:not(.on) span { background: #fdeee3; color: #9a4a12; }
 .typebadge.split, .typechip.split:not(.on) span { background: #fff4dc; color: #7a5a00; }
 .typebadge.reg, .typechip.reg:not(.on) span { background: var(--primary-soft); color: var(--primary); }
+/* --- فدان / قيراط / سهم input --- */
+.areainput { display: inline-flex; gap: 4px; align-items: stretch; direction: rtl; }
+.areainput label { flex-direction: row; align-items: center; gap: 4px; margin: 0; color: var(--muted); font-size: .85rem; }
+.areainput input { width: 4.2em; text-align: center; padding: 8px 4px; }
+.areainput.compact input { width: 3.4em; padding: 6px 2px; }
+.areainput label.bad input, .areainput.over input { border-color: var(--danger); background: var(--danger-soft); }
+.ok-text { color: var(--primary); font-weight: 600; }
+.error-text { color: var(--danger); font-weight: 600; }
+/* --- ownership chart --- */
+.ochart { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; overflow-x: auto; }
+.ochart svg { display: block; margin: 0 auto; font-family: inherit; direction: ltr; }
+.ochart svg text { unicode-bidi: plaintext; }
+.onode { fill: #f1f1ec; stroke: #c9c9bd; stroke-width: 1; }
+.onode.cur { fill: var(--primary-soft); stroke: var(--primary); }
+.ochart a:hover .onode { stroke-width: 2; }
+.oname { font-size: 13px; font-weight: 700; fill: var(--text); }
+.oarea { font-size: 12px; fill: var(--muted); }
+.orow-date { font-size: 13px; font-weight: 700; fill: var(--text); }
+.orow-type { font-size: 12px; fill: var(--muted); }
+.olink { fill: none; stroke: #8a9486; stroke-width: 1.3; }
+.olink.same { stroke-dasharray: 4 4; stroke: #b5bcb1; }
+.olegend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: .85rem; margin-top: 8px; }
+.olegend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; background: #f1f1ec; border: 1px solid #c9c9bd; margin-inline-start: 8px; }
+.olegend .sw.cur { background: var(--primary-soft); border-color: var(--primary); }
+@media print { .ochart { overflow: visible; border: none; } }

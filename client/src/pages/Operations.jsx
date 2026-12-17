@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, TX_TYPES, HOLDER_ROLES } from '../supabase.js';
-import { useBranches, fmtArea, fmtDate, go, exportExcel, ExportButton, todayStamp } from '../components.jsx';
+import { useBranches, fmtArea, xlsArea, fmtDate, go, exportExcel, ExportButton, todayStamp } from '../components.jsx';
 
 // Roles of the side that gives up land, for every kind of operation
 const GIVER_ROLES = ['بائع', 'مورّث', 'واهب', 'متنازل'];
@@ -60,7 +60,7 @@ export default function Operations() {
       { header: 'رقم القطعة', value: r => r.parcels?.parcel_number, type: Number, width: 11 },
       { header: 'من (المتنازل)', value: r => names(r.givers), width: 30 },
       { header: 'إلى (المالك الجديد)', value: r => names(r.receivers), width: 34 },
-      { header: 'المساحة (فدان)', value: r => r.area || null, type: Number, width: 14 },
+      { header: 'المساحة', value: r => (r.area ? xlsArea(r.area) : ''), width: 22 },
       { header: 'ملاحظات', value: r => r.notes || '', width: 36 },
     ]);
   }

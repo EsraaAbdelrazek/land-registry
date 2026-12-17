@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg, PARCEL_STATUS } from '../supabase.js';
-import { Modal, OwnerPicker, useBranches, fmtArea, go, exportExcel, ExportButton, todayStamp, nationalIdMap, FamilyTree } from '../components.jsx';
+import { Modal, OwnerPicker, useBranches, fmtArea, fmtSahm, xlsArea, AreaInput, go, exportExcel, ExportButton, todayStamp, nationalIdMap, FamilyTree } from '../components.jsx';
 
 export default function Parcels({ isAdmin, staff }) {
   const branches = useBranches();
@@ -62,12 +62,12 @@ export default function Parcels({ isAdmin, staff }) {
     await exportExcel(`القطع-${todayStamp()}.xlsx`, 'القطع', data, [
       { header: 'الفرع', value: x => x.branch_name, width: 14 },
       { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number, width: 12 },
-      { header: 'المساحة (فدان)', value: x => Number(x.parcel_area), type: Number, width: 14 },
+      { header: 'المساحة', value: x => xlsArea(x.parcel_area), width: 22 },
       { header: 'الحالة', value: x => PARCEL_STATUS[x.status] || x.status, width: 10 },
       { header: 'الحائز', value: x => x.full_name || '', width: 28 },
       ...(staff ? [{ header: 'الرقم القومي', value: x => ids[x.owner_id] || '', width: 18 }] : []),
       { header: 'الصفة', value: x => x.role || '', width: 12 },
-      { header: 'الحصة (فدان)', value: x => x.share_feddan == null ? null : Number(x.share_feddan), type: Number, width: 14 },
+      { header: 'الحصة', value: x => xlsArea(x.share_feddan), width: 22 },
       { header: 'آخر تصرف', value: x => x.last_tx_type || '', width: 14 },
       { header: 'تاريخه', value: x => x.last_tx_date || '', width: 12 },
     ]);
@@ -124,28 +124,30 @@ export default function Parcels({ isAdmin, staff }) {
 function NewParcel({ branches, onClose, onDone }) {
   const [branchId, setBranchId] = useState(branches[0]?.id || '');
   const [number, setNumber] = useState('');
-  const [area, setArea] = useState('');
+  const [area, setArea] = useState(null); // whole سهم
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [owners, setOwners] = useState([{ owner: null, area: '' }]);
+  const [owners, setOwners] = useState([{ owner: null, area: null }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const total = owners.reduce((s, o) => s + (Number(o.area) || 0), 0);
+  const total = owners.reduce((s, o) => s + (o.area || 0), 0);
 
   async function save(e) {
     e.preventDefault();
     setError('');
     if (owners.some(o => !o.owner)) return setError('اختر المالك لكل سطر');
-    if (Math.abs(total - Number(area)) > 1e-6) return setError(`مجموع حصص الملاك (${total}) لا يساوي مساحة القطعة (${area})`);
+    if (!area) return setError('أدخل مساحة القطعة');
+    if (owners.some(o => !o.area)) return setError('أدخل حصة كل مالك');
+    if (total !== area) return setError(`مجموع حصص الملاك (${fmtSahm(total)}) لا يساوي مساحة القطعة (${fmtSahm(area)})`);
     setBusy(true);
     const { data: exists } = await supabase.from('parcels').select('id').eq('branch_id', branchId).eq('parcel_number', Number(number)).limit(1);
     if (exists?.length) { setBusy(false); return setError('توجد قطعة بنفس الرقم في هذا الفرع'); }
 
     const id = crypto.randomUUID();
     const txId = crypto.randomUUID();
-    let r = await supabase.from('parcels').insert({ id, root_id: id, branch_id: Number(branchId), parcel_number: Number(number), area_feddan: Number(area), status: 'active' });
+    let r = await supabase.from('parcels').insert({ id, root_id: id, branch_id: Number(branchId), parcel_number: Number(number), area_sahm: area, status: 'active' });
     if (!r.error) r = await supabase.from('transactions').insert({ id: txId, parcel_id: id, type: 'تسجيل أولي', transaction_date: date });
-    if (!r.error) r = await supabase.from('transaction_parties').insert(owners.map(o => ({ transaction_id: txId, owner_id: o.owner.id, role: 'مالك', area_feddan: Number(o.area) })));
+    if (!r.error) r = await supabase.from('transaction_parties').insert(owners.map(o => ({ transaction_id: txId, owner_id: o.owner.id, role: 'مالك', area_sahm: o.area })));
     setBusy(false);
     if (r.error) return setError(errMsg(r.error));
     onDone(id);
@@ -161,20 +163,19 @@ function NewParcel({ branches, onClose, onDone }) {
             </select>
           </label>
           <label>رقم القطعة<input type="number" value={number} onChange={e => setNumber(e.target.value)} required /></label>
-          <label>المساحة (فدان)<input type="number" step="any" min="0" value={area} onChange={e => setArea(e.target.value)} required /></label>
+          <label>المساحة<AreaInput value={area} onChange={setArea} required /></label>
           <label>تاريخ التسجيل<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
         </div>
         <h4>الملاك</h4>
         {owners.map((o, i) => (
           <div className="party-row" key={i}>
             <OwnerPicker value={o.owner} onChange={(v) => setOwners(owners.map((x, j) => j === i ? { ...x, owner: v } : x))} />
-            <input type="number" step="any" min="0" placeholder="الحصة (فدان)" value={o.area}
-              onChange={e => setOwners(owners.map((x, j) => j === i ? { ...x, area: e.target.value } : x))} required />
+            <AreaInput value={o.area} compact onChange={v => setOwners(owners.map((x, j) => j === i ? { ...x, area: v } : x))} />
             {owners.length > 1 && <button type="button" className="ghost small" onClick={() => setOwners(owners.filter((_, j) => j !== i))}>حذف</button>}
           </div>
         ))}
-        <button type="button" className="ghost small" onClick={() => setOwners([...owners, { owner: null, area: '' }])}>+ مالك آخر</button>
-        <p className="muted small">مجموع الحصص: {total} من {area || 0} فدان</p>
+        <button type="button" className="ghost small" onClick={() => setOwners([...owners, { owner: null, area: null }])}>+ مالك آخر</button>
+        <p className={'small ' + (area && total === area ? 'ok-text' : 'muted')}>مجموع الحصص: {fmtSahm(total)} من {fmtSahm(area || 0)}</p>
         {error && <div className="error">{error}</div>}
         <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'حفظ'}</button></div>
       </form>

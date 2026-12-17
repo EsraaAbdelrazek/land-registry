@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea } from '../components.jsx';
+import { Modal, go, exportExcel, ExportButton, todayStamp, fmtArea, xlsArea } from '../components.jsx';
 
 const sum = (arr) => arr.reduce((s, h) => s + Number(h.share_feddan || 0), 0);
 
@@ -53,9 +53,9 @@ export default function Owners({ isAdmin, staff }) {
       ] : []),
       { header: 'الحالة', value: o => isCurrent(o) ? 'مالك حالي' : 'مالك سابق', width: 12 },
       { header: 'عدد القطع', value: o => (holdings[o.id] || []).length, type: Number, width: 11 },
-      { header: 'إجمالي الحيازة (فدان)', value: o => sum(holdings[o.id] || []), type: Number, width: 20 },
+      { header: 'إجمالي الحيازة', value: o => xlsArea(sum(holdings[o.id] || [])), width: 22 },
       { header: 'القطع (الفرع - رقم القطعة: الحصة)', width: 50,
-        value: o => (holdings[o.id] || []).map(h => `${h.branch_name} - ${h.parcel_number}: ${Number(h.share_feddan)} ف`).join('، ') },
+        value: o => (holdings[o.id] || []).map(h => `${h.branch_name} - ${h.parcel_number}: ${xlsArea(h.share_feddan)}`).join('، ') },
     ]);
   }
 

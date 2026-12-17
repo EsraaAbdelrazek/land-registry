@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, errMsg } from '../supabase.js';
-import { fmtArea, go, exportExcel, exportSheets, toSheet, ExportButton, todayStamp, nationalIdMap } from '../components.jsx';
+import { fmtArea, xlsArea, go, exportExcel, exportSheets, toSheet, ExportButton, todayStamp, nationalIdMap } from '../components.jsx';
 
 const num = (n) => Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 4 });
 
@@ -28,7 +28,7 @@ export default function Reports({ staff }) {
       sheet(r.by_branch, [
         { header: 'الفرع', value: x => x.name, width: 18 },
         { header: 'قطع سارية', value: x => Number(x.active_count), type: Number },
-        { header: 'مساحة سارية (فدان)', value: x => Number(x.active_area), type: Number, width: 20 },
+        { header: 'مساحة سارية', value: x => xlsArea(x.active_area), width: 24 },
         { header: 'مقسّمة', value: x => Number(x.split_count), type: Number },
         { header: 'مؤرشفة', value: x => Number(x.archived_count), type: Number },
       ], 'الفروع'),
@@ -40,12 +40,12 @@ export default function Reports({ staff }) {
       sheet(r.top_holders, [
         { header: 'الاسم', value: x => x.full_name, width: 28 },
         { header: 'عدد القطع', value: x => Number(x.parcels), type: Number },
-        { header: 'إجمالي الحيازة (فدان)', value: x => Number(x.area), type: Number, width: 20 },
+        { header: 'إجمالي الحيازة', value: x => xlsArea(x.area), width: 24 },
       ], 'أكبر الحائزين'),
       sheet(r.without_holders, [
         { header: 'الفرع', value: x => x.branch_name },
         { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number },
-        { header: 'المساحة (فدان)', value: x => Number(x.parcel_area), type: Number },
+        { header: 'المساحة', value: x => xlsArea(x.parcel_area), width: 22 },
       ], 'قطع بلا حائز'),
     ]);
   }
@@ -58,11 +58,11 @@ export default function Reports({ staff }) {
     await exportExcel(`الحيازات-الحالية-${todayStamp()}.xlsx`, 'الحيازات الحالية', data, [
       { header: 'الفرع', value: x => x.branch_name, width: 14 },
       { header: 'رقم القطعة', value: x => Number(x.parcel_number), type: Number, width: 12 },
-      { header: 'مساحة القطعة', value: x => Number(x.parcel_area), type: Number, width: 14 },
+      { header: 'مساحة القطعة', value: x => xlsArea(x.parcel_area), width: 22 },
       { header: 'الحائز', value: x => x.full_name || '', width: 28 },
       ...(staff ? [{ header: 'الرقم القومي', value: x => ids[x.owner_id] || '', width: 18 }] : []),
       { header: 'الصفة', value: x => x.role || '', width: 12 },
-      { header: 'الحصة (فدان)', value: x => x.share_feddan == null ? null : Number(x.share_feddan), type: Number, width: 14 },
+      { header: 'الحصة', value: x => xlsArea(x.share_feddan), width: 22 },
       { header: 'آخر تصرف', value: x => x.last_tx_type || '', width: 14 },
       { header: 'تاريخ آخر تصرف', value: x => x.last_tx_date || '', width: 14 },
     ]);

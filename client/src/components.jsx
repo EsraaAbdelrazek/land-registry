@@ -68,7 +68,60 @@ export function OwnerPicker({ value, onChange }) {
 
 export const go = (path) => { window.location.hash = '/' + path; };
 
-export const fmtArea = (n) => (n == null ? '—' : `${Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 4 })} فدان`);
+/* ---------------- Areas: فدان / قيراط / سهم ----------------
+ * 1 فدان = 24 قيراط, 1 قيراط = 24 سهم  =>  1 فدان = 576 سهم.
+ * The database stores whole سهم (area_sahm); area_feddan is derived from it. */
+export const SAHM_PER_FEDDAN = 576;
+export const toSahm = (feddan) => Math.round(Number(feddan || 0) * SAHM_PER_FEDDAN);
+/** sahm of a row that has area_sahm (new) or only area_feddan (older views). */
+export const rowSahm = (x, key = 'area') => (x?.[key + '_sahm'] != null ? Number(x[key + '_sahm']) : toSahm(x?.[key + '_feddan']));
+export const splitSahm = (s) => {
+  const n = Math.max(0, Math.round(Number(s) || 0));
+  return { f: Math.floor(n / 576), q: Math.floor((n % 576) / 24), s: n % 24 };
+};
+/** "٢ فدان ٥ قيراط ١٢ سهم" (arabic digits) or with latin digits for Excel. */
+export function fmtSahm(sahm, latin = false) {
+  if (sahm == null || Number.isNaN(Number(sahm))) return '—';
+  const { f, q, s } = splitSahm(sahm);
+  const d = (n) => (latin ? String(n) : n.toLocaleString('ar-EG'));
+  const parts = [];
+  if (f) parts.push(`${d(f)} فدان`);
+  if (q) parts.push(`${d(q)} قيراط`);
+  if (s) parts.push(`${d(s)} سهم`);
+  return parts.length ? parts.join(' ') : d(0);
+}
+/** Format an area given in feddan (as most queries return it). */
+export const fmtArea = (n) => (n == null ? '—' : fmtSahm(toSahm(n)));
+/** Same, with latin digits — for Excel cells. */
+export const xlsArea = (n) => (n == null || n === '' ? '' : fmtSahm(toSahm(n), true));
+
+/** Three boxes: فدان / قيراط / سهم. value and onChange are in whole سهم (null = empty). */
+export function AreaInput({ value, onChange, max, required = false, compact = false }) {
+  const toParts = (v) => (v == null ? { f: '', q: '', s: '' } : (({ f, q, s }) => ({ f: String(f), q: String(q), s: String(s) }))(splitSahm(v)));
+  const [p, setP] = useState(toParts(value));
+  const total = (x) => (x.f === '' && x.q === '' && x.s === '') ? null
+    : (Number(x.f) || 0) * 576 + (Number(x.q) || 0) * 24 + (Number(x.s) || 0);
+  useEffect(() => { if (total(p) !== (value ?? null)) setP(toParts(value)); }, [value]);
+  function set(k, v) {
+    const clean = v.replace(/[^\d٠-٩]/g, '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c));
+    const next = { ...p, [k]: clean };
+    setP(next);
+    onChange(total(next));
+  }
+  const over = max != null && (total(p) || 0) > max;
+  const bad = (k) => k !== 'f' && Number(p[k]) > 23;
+  return (
+    <div className={'areainput' + (compact ? ' compact' : '') + (over ? ' over' : '')}>
+      {[['f', 'فدان'], ['q', 'قيراط'], ['s', 'سهم']].map(([k, label]) => (
+        <label key={k} className={bad(k) ? 'bad' : ''}>
+          <input inputMode="numeric" value={p[k]} placeholder="0" onChange={e => set(k, e.target.value)}
+            required={required && k === 'f' && p.q === '' && p.s === ''} aria-label={label} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
 export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('ar-EG') : '—');
 
 /** Turn objects + column specs into a sheet for write-excel-file (header row + data rows). */
@@ -289,12 +342,12 @@ export function ownershipPeriods(txs, holderRoles) {
     for (const x of t.transaction_parties || []) {
       if (!holderRoles.includes(x.role)) continue;
       const cur = now.get(x.owner_id);
-      now.set(x.owner_id, { owner: x.owners, share: (cur ? cur.share : 0) + Number(x.area_feddan) });
+      now.set(x.owner_id, { owner: x.owners, share: (cur ? cur.share : 0) + rowSahm(x) / SAHM_PER_FEDDAN });
     }
     const changed = new Set();
     for (const [id, p] of open) {
       const n = now.get(id);
-      if (!n || Math.abs(n.share - p.share) > 1e-9) {
+      if (!n || toSahm(n.share) !== toSahm(p.share)) {
         out.push({ ...p, to: t.transaction_date, end: n ? `${t.type} (تغيّرت الحصة)` : t.type });
         open.delete(id);
         if (n) changed.add(id);
@@ -311,4 +364,117 @@ export function ownershipPeriods(txs, holderRoles) {
   }
   for (const p of open.values()) out.push({ ...p, to: null, end: null, current: true });
   return out.sort((a, b) => (a.from || '').localeCompare(b.from || '') || (a.current ? 1 : 0) - (b.current ? 1 : 0));
+}
+
+/* ---------------- Ownership chart ---------------- */
+
+const GIVING_ROLES = ['بائع', 'مورّث', 'واهب', 'متنازل'];
+const RECEIVING_ROLES = ['مشتري', 'وارث', 'موهوب له'];
+
+/**
+ * Turn a parcel's transactions (oldest first) into chart rows: one row per transaction
+ * that leaves owners behind, one box per owner with their share, and arrows from where
+ * each share came from.
+ */
+export function buildOwnershipChart(txs, holderRoles) {
+  const rows = [];
+  let prev = null; // { byOwner: Map(owner_id -> node) }
+  for (const t of txs) {
+    const parties = t.transaction_parties || [];
+    const held = new Map();
+    for (const x of parties) {
+      if (!holderRoles.includes(x.role)) continue;
+      const cur = held.get(x.owner_id);
+      held.set(x.owner_id, {
+        owner_id: x.owner_id, name: x.owners?.full_name || '', sahm: (cur?.sahm || 0) + rowSahm(x),
+        received: (cur?.received) || RECEIVING_ROLES.includes(x.role),
+      });
+    }
+    if (!held.size) continue; // e.g. the parent's own "تقسيم" record: no owners stay on it
+    const givers = [...new Set(parties.filter(x => GIVING_ROLES.includes(x.role)).map(x => x.owner_id))];
+    const nodes = [];
+    for (const h of held.values()) {
+      const before = prev?.byOwner.get(h.owner_id);
+      const from = [];
+      if (before) from.push(before.key);
+      if (h.received) givers.forEach(g => { const gn = prev?.byOwner.get(g); if (gn && !from.includes(gn.key)) from.push(gn.key); });
+      const unchanged = !!before && before.sahm === h.sahm && !h.received;
+      nodes.push({ ...h, key: `${t.id}:${h.owner_id}`, from, unchanged, kept: !!before && !unchanged && !h.received && t.type !== 'تقسيم' });
+    }
+    // keep owners in the same left-right order as the row above, newcomers after their givers
+    const order = new Map((prev?.nodes || []).map((n, i) => [n.key, i]));
+    const pos = (n) => Math.min(...n.from.map(k => order.get(k) ?? 99), 99) + (n.received ? 0.5 : 0);
+    nodes.sort((a, b) => pos(a) - pos(b));
+    const row = { tx: t, nodes, byOwner: new Map(nodes.map(n => [n.owner_id, n])) };
+    rows.push(row);
+    prev = row;
+  }
+  // current = in the last row; walk back along unchanged links so older boxes of the same holding stay "current" too
+  const current = new Set((rows.at(-1)?.nodes || []).map(n => n.key));
+  for (let i = rows.length - 1; i > 0; i--) {
+    for (const n of rows[i].nodes) {
+      if (current.has(n.key) && n.unchanged) current.add(n.from[0]);
+    }
+  }
+  return { rows, current };
+}
+
+/** Drawing of who owned what after every operation (newest at the bottom). */
+export function OwnershipChart({ txs, holderRoles }) {
+  const { rows, current } = buildOwnershipChart(txs, holderRoles);
+  if (!rows.length) return null;
+  const W = 150, H = 54, GAP = 18, ROWGAP = 46, LABEL = 130, TOP = 10;
+  const maxN = Math.max(...rows.map(r => r.nodes.length));
+  const width = LABEL + maxN * W + (maxN - 1) * GAP + 20;
+  const height = TOP + rows.length * H + (rows.length - 1) * ROWGAP + 10;
+  const place = new Map();
+  rows.forEach((r, ri) => {
+    const rowW = r.nodes.length * W + (r.nodes.length - 1) * GAP;
+    const start = (width - LABEL - rowW) / 2 + rowW; // right edge of the first box (right-to-left)
+    r.nodes.forEach((n, ni) => place.set(n.key, { x: start - ni * (W + GAP) - W, y: TOP + ri * (H + ROWGAP) }));
+  });
+  const short = (s) => (s.length > 20 ? s.slice(0, 19) + '…' : s);
+  return (
+    <div className="ochart">
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label="رسم تسلسل الملكية">
+        {rows.map(r => r.nodes.map(n => n.from.map(k => {
+          const a = place.get(k), b = place.get(n.key);
+          if (!a || !b) return null;
+          const x1 = a.x + W / 2, y1 = a.y + H, x2 = b.x + W / 2, y2 = b.y - 4, my = (y1 + y2) / 2;
+          return <path key={k + n.key} d={`M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`}
+            className={'olink' + (n.unchanged ? ' same' : '')} markerEnd="url(#oarrow)" />;
+        })))}
+        <defs>
+          <marker id="oarrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" strokeWidth="1.5" />
+          </marker>
+        </defs>
+        {rows.map((r, ri) => {
+          const y = TOP + ri * (H + ROWGAP);
+          return (
+            <g key={r.tx.id}>
+              <text className="orow-date" x={width - 4} y={y + 20} textAnchor="end">{fmtDate(r.tx.transaction_date)}</text>
+              <text className="orow-type" x={width - 4} y={y + 40} textAnchor="end">{r.tx.type}{r.tx._parcel != null ? ` — قطعة ${r.tx._parcel}` : ''}</text>
+              {r.nodes.map(n => {
+                const p = place.get(n.key);
+                const cur = current.has(n.key);
+                return (
+                  <a key={n.key} href={'#/owners/' + n.owner_id}>
+                    <title>{`${n.name} — ${fmtSahm(n.sahm)}`}</title>
+                    <rect className={'onode' + (cur ? ' cur' : '')} x={p.x} y={p.y} width={W} height={H} rx="8" />
+                    <text className="oname" x={p.x + W / 2} y={p.y + 22} textAnchor="middle">{short(n.name)}</text>
+                    <text className="oarea" x={p.x + W / 2} y={p.y + 41} textAnchor="middle">
+                      {fmtSahm(n.sahm)}{n.unchanged ? ' — كما هي' : n.kept ? ' — المتبقي' : ''}
+                    </text>
+                  </a>
+                );
+              })}
+            </g>
+          );
+        })}
+      </svg>
+      <div className="olegend"><span className="sw cur" /> مالك حالي <span className="sw" /> مالك سابق
+        <span className="muted"> — اضغط على أي اسم لفتح صفحة المالك</span></div>
+    </div>
+  );
 }

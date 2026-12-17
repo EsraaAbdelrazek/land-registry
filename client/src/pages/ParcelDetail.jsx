@@ -3,6 +3,7 @@ import { supabase, errMsg, HOLDER_ROLES, PARCEL_STATUS } from '../supabase.js';
 import {
   Modal, OwnerPicker, fmtArea, fmtDate, go, holdersAt, exportExcel, ExportButton,
   DocPicker, DocumentsPanel, uploadDocuments, FamilyTree, ownershipPeriods,
+  AreaInput, fmtSahm, xlsArea, rowSahm, OwnershipChart,
 } from '../components.jsx';
 
 // How each kind of transfer labels the giving and receiving sides, and its usual document
@@ -12,7 +13,6 @@ const TRANSFER_TYPES = {
   'هبة':   { from: 'واهب',   to: 'موهوب له', doc: 'عقد هبة',     verb: 'وهب' },
   'أخرى':  { from: 'متنازل', to: 'مالك',     doc: 'أخرى',        verb: 'نقل' },
 };
-const EPS = 1e-6;
 
 export default function ParcelDetail({ id, isAdmin, staff }) {
   const [parcel, setParcel] = useState(null);
@@ -79,7 +79,7 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
       ...(hasAncestors ? [{ header: 'القطعة', value: p => p.parcel, width: 10 }] : []),
       { header: 'المالك', value: p => p.owner?.full_name || '', width: 28 },
       ...(staff ? [{ header: 'الرقم القومي', value: p => p.owner?.national_id || '', width: 18 }] : []),
-      { header: 'المساحة (فدان)', value: p => p.share, type: Number, width: 14 },
+      { header: 'المساحة', value: p => xlsArea(p.share), width: 22 },
       { header: 'من تاريخ', value: p => p.from, width: 12 },
       { header: 'سبب التملك', value: p => p.via, width: 20 },
       { header: 'إلى تاريخ', value: p => p.to || 'حتى الآن', width: 12 },
@@ -137,6 +137,8 @@ export default function ParcelDetail({ id, isAdmin, staff }) {
       )}
 
       {periods.length > 0 && <>
+        <h3>رسم تسلسل الملكية</h3>
+        <OwnershipChart txs={hasAncestors ? fullChain : fullChain.map(t => ({ ...t, _parcel: null }))} holderRoles={HOLDER_ROLES} />
         <div className="page-head section-head">
           <h3>تسلسل الملكية — كل الملاك من أول تسجيل حتى الآن</h3>
           <ExportButton onExport={exportHistory} />
@@ -234,15 +236,15 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
   // merge rows of the same owner (e.g. "مالك" + "وارث") into one share
   const merged = Object.values(holders.reduce((m, h) => {
     const k = h.owner_id;
-    m[k] = m[k] ? { ...m[k], share: m[k].share + Number(h.area_feddan) } : { owner: h.owners, owner_id: k, share: Number(h.area_feddan) };
+    m[k] = m[k] ? { ...m[k], share: m[k].share + rowSahm(h) } : { owner: h.owners, owner_id: k, share: rowSahm(h) }; // share in سهم
     return m;
   }, {}));
 
   const [type, setType] = useState('بيع');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
-  const [givers, setGivers] = useState(merged.map(g => ({ ...g, out: merged.length === 1 ? String(g.share) : '' })));
-  const [receivers, setReceivers] = useState([{ owner: null, area: '' }]);
+  const [givers, setGivers] = useState(merged.map(g => ({ ...g, out: merged.length === 1 ? g.share : null })));
+  const [receivers, setReceivers] = useState([{ owner: null, area: null }]);
   const [docs, setDocs] = useState([]);
   const [withContract, setWithContract] = useState(false);
   const [contract, setContract] = useState({ contract_number: '', contract_date: '', notary_office: '', price: '', content: '' });
@@ -250,10 +252,12 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
   const [error, setError] = useState('');
 
   const tt = TRANSFER_TYPES[type];
-  const totalOut = givers.reduce((s, g) => s + (Number(g.out) || 0), 0);
-  const totalIn = receivers.reduce((s, r) => s + (Number(r.area) || 0), 0);
+  // all amounts below are whole سهم
+  const parcelSahm = rowSahm(parcel);
+  const totalOut = givers.reduce((s, g) => s + (g.out || 0), 0);
+  const totalIn = receivers.reduce((s, r) => s + (r.area || 0), 0);
   const noHolders = givers.length === 0;
-  const balanced = noHolders ? totalIn > 0 && totalIn <= Number(parcel.area_feddan) + EPS : totalOut > 0 && Math.abs(totalIn - totalOut) < EPS;
+  const balanced = noHolders ? totalIn > 0 && totalIn <= parcelSahm : totalOut > 0 && totalIn === totalOut;
 
   const updG = (i, v) => setGivers(givers.map((g, j) => j === i ? { ...g, out: v } : g));
   const updR = (i, k, v) => setReceivers(receivers.map((r, j) => j === i ? { ...r, [k]: v } : r));
@@ -266,20 +270,20 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
   async function save(e) {
     e.preventDefault();
     setError('');
-    if (givers.some(g => (Number(g.out) || 0) - g.share > EPS)) return setError('لا يمكن نقل مساحة أكبر من حصة المالك.');
+    if (givers.some(g => (g.out || 0) > g.share)) return setError('لا يمكن نقل مساحة أكبر من حصة المالك.');
     if (receivers.some(r => !r.owner)) return setError('اختر المالك الجديد في كل سطر (أضفه أولاً من صفحة الملاك إن لم يكن موجوداً).');
     if (!balanced) return setError(noHolders
       ? 'أدخل مساحة المالك الجديد (لا تزيد عن مساحة القطعة).'
-      : `المساحة المنقولة (${totalOut}) يجب أن تساوي مجموع مساحات الملاك الجدد (${totalIn}).`);
+      : `المساحة المنقولة (${fmtSahm(totalOut)}) يجب أن تساوي مجموع مساحات الملاك الجدد (${fmtSahm(totalIn)}).`);
 
     const parties = [];
     for (const g of givers) {
-      const out = Number(g.out) || 0;
+      const out = g.out || 0;
       const keep = g.share - out;
-      if (out > EPS) parties.push({ owner_id: g.owner_id, role: tt.from, area: out });
-      if (keep > EPS) parties.push({ owner_id: g.owner_id, role: 'مالك', area: Number(keep.toFixed(6)) });
+      if (out > 0) parties.push({ owner_id: g.owner_id, role: tt.from, sahm: out });
+      if (keep > 0) parties.push({ owner_id: g.owner_id, role: 'مالك', sahm: keep });
     }
-    for (const r of receivers) parties.push({ owner_id: r.owner.id, role: tt.to, area: Number(r.area) });
+    for (const r of receivers) parties.push({ owner_id: r.owner.id, role: tt.to, sahm: r.area });
 
     setBusy(true);
     const { data: txId, error: rpcErr } = await supabase.rpc('record_transfer', {
@@ -302,7 +306,7 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
   }
 
   return (
-    <Modal title={`نقل ملكية — القطعة ${parcel.parcel_number} (${parcel.area_feddan} فدان)`} onClose={onClose}>
+    <Modal title={`نقل ملكية — القطعة ${parcel.parcel_number} (${fmtSahm(parcelSahm)})`} onClose={onClose}>
       <form onSubmit={save}>
         <div className="grid2">
           <label>نوع النقل
@@ -318,14 +322,15 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
           <p className="muted small">اكتب المساحة التي تنتقل من كل مالك. من ينقل حصته كلها يصبح «مالكاً سابقاً»، ومن ينقل جزءاً يبقى مالكاً للباقي.</p>
           {givers.map((g, i) => (
             <div className="giver-row" key={g.owner_id}>
-              <div><b>{g.owner?.full_name}</b> <span className="muted small">— حصته {fmtArea(g.share)}</span></div>
-              <input type="number" step="any" min="0" max={g.share} placeholder="المساحة المنقولة" value={g.out} onChange={e => updG(i, e.target.value)} />
-              <span className="muted small">
-                {(Number(g.out) || 0) > EPS
-                  ? (g.share - (Number(g.out) || 0) > EPS ? `يبقى له ${fmtArea(g.share - Number(g.out))}` : 'يصبح مالكاً سابقاً')
-                  : 'لا يتغيّر'}
+              <div><b>{g.owner?.full_name}</b> <span className="muted small">— حصته {fmtSahm(g.share)}</span></div>
+              <AreaInput value={g.out} compact max={g.share} onChange={v => updG(i, v)} />
+              <span className={'small ' + ((g.out || 0) > g.share ? 'error-text' : 'muted')}>
+                {(g.out || 0) > g.share ? 'أكبر من حصته!'
+                  : (g.out || 0) > 0
+                    ? (g.share - g.out > 0 ? `يبقى له ${fmtSahm(g.share - g.out)}` : 'يصبح مالكاً سابقاً')
+                    : 'لا يتغيّر'}
               </span>
-              <button type="button" className="ghost small" onClick={() => updG(i, String(g.share))}>الحصة كلها</button>
+              <button type="button" className="ghost small" onClick={() => updG(i, g.share)}>الحصة كلها</button>
             </div>
           ))}
         </>}
@@ -334,15 +339,15 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
         {receivers.map((r, i) => (
           <div className="party-row" key={i}>
             <OwnerPicker value={r.owner} onChange={v => updR(i, 'owner', v)} />
-            <input type="number" step="any" min="0" placeholder="المساحة (فدان)" value={r.area} onChange={e => updR(i, 'area', e.target.value)} required />
+            <AreaInput value={r.area} compact onChange={v => updR(i, 'area', v)} />
             <span />
             {receivers.length > 1 && <button type="button" className="ghost small" onClick={() => setReceivers(receivers.filter((_, j) => j !== i))}>حذف</button>}
           </div>
         ))}
-        <button type="button" className="ghost small" onClick={() => setReceivers([...receivers, { owner: null, area: '' }])}>+ مالك جديد آخر</button>
+        <button type="button" className="ghost small" onClick={() => setReceivers([...receivers, { owner: null, area: null }])}>+ مالك جديد آخر</button>
         <div className="sum-line">
-          {!noHolders && <span>المنقول: {fmtArea(totalOut)}</span>}
-          <span>للملاك الجدد: {fmtArea(totalIn)}</span>
+          {!noHolders && <span>المنقول: {fmtSahm(totalOut)}</span>}
+          <span>للملاك الجدد: {fmtSahm(totalIn)}</span>
           {(totalOut > 0 || totalIn > 0) && <span className={balanced ? 'ok' : 'bad'}>{balanced ? '✓ متوازن' : '✗ غير متوازن'}</span>}
         </div>
 
@@ -370,16 +375,18 @@ function TransferForm({ parcel, holders, onClose, onDone }) {
 
 function SplitParcel({ parcel, onClose, onDone }) {
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [parts, setParts] = useState([{ number: '', area: '', owner: null }, { number: '', area: '', owner: null }]);
+  const [parts, setParts] = useState([{ number: '', area: null, owner: null }, { number: '', area: null, owner: null }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const total = parts.reduce((s, p) => s + (Number(p.area) || 0), 0);
+  const parcelSahm = rowSahm(parcel);
+  const total = parts.reduce((s, p) => s + (p.area || 0), 0); // whole سهم
   const upd = (i, k, v) => setParts(parts.map((x, j) => j === i ? { ...x, [k]: v } : x));
 
   async function save(e) {
     e.preventDefault();
     setError('');
-    if (Math.abs(total - Number(parcel.area_feddan)) > EPS) return setError(`مجموع مساحات القطع الجديدة (${total}) يجب أن يساوي مساحة القطعة الأصلية (${parcel.area_feddan})`);
+    if (parts.some(p => !p.area)) return setError('أدخل مساحة كل قطعة جديدة');
+    if (total !== parcelSahm) return setError(`مجموع مساحات القطع الجديدة (${fmtSahm(total)}) يجب أن يساوي مساحة القطعة الأصلية (${fmtSahm(parcelSahm)})`);
     const nums = parts.map(p => Number(p.number));
     if (new Set(nums).size !== nums.length) return setError('أرقام القطع الجديدة مكررة');
     setBusy(true);
@@ -387,17 +394,17 @@ function SplitParcel({ parcel, onClose, onDone }) {
     if (clash?.length) { setBusy(false); return setError(`الرقم ${clash[0].parcel_number} مستخدم بالفعل في هذا الفرع`); }
 
     const rootId = parcel.root_id || parcel.id;
-    const children = parts.map(p => ({ id: crypto.randomUUID(), branch_id: parcel.branch_id, parcel_number: Number(p.number), area_feddan: Number(p.area), parent_id: parcel.id, root_id: rootId, status: 'active' }));
+    const children = parts.map(p => ({ id: crypto.randomUUID(), branch_id: parcel.branch_id, parcel_number: Number(p.number), area_sahm: p.area, parent_id: parcel.id, root_id: rootId, status: 'active' }));
     let r = await supabase.from('parcels').insert(children);
     if (!r.error) r = await supabase.from('transactions').insert({
       parcel_id: parcel.id, type: 'تقسيم', transaction_date: date,
-      notes: 'قُسّمت إلى القطع: ' + children.map(c => `${c.parcel_number} (${c.area_feddan} فدان)`).join('، '),
+      notes: 'قُسّمت إلى القطع: ' + children.map(c => `${c.parcel_number} (${fmtSahm(c.area_sahm)})`).join('، '),
     });
     for (let i = 0; !r.error && i < parts.length; i++) {
       if (!parts[i].owner) continue;
       const txId = crypto.randomUUID();
       r = await supabase.from('transactions').insert({ id: txId, parcel_id: children[i].id, type: 'تقسيم', transaction_date: date, notes: `ناتجة عن تقسيم القطعة ${parcel.parcel_number}` });
-      if (!r.error) r = await supabase.from('transaction_parties').insert({ transaction_id: txId, owner_id: parts[i].owner.id, role: 'مالك', area_feddan: children[i].area_feddan });
+      if (!r.error) r = await supabase.from('transaction_parties').insert({ transaction_id: txId, owner_id: parts[i].owner.id, role: 'مالك', area_sahm: children[i].area_sahm });
     }
     if (!r.error) r = await supabase.from('parcels').update({ status: 'split' }).eq('id', parcel.id);
     setBusy(false);
@@ -406,20 +413,20 @@ function SplitParcel({ parcel, onClose, onDone }) {
   }
 
   return (
-    <Modal title={`تقسيم القطعة ${parcel.parcel_number} (${parcel.area_feddan} فدان)`} onClose={onClose}>
+    <Modal title={`تقسيم القطعة ${parcel.parcel_number} (${fmtSahm(parcelSahm)})`} onClose={onClose}>
       <form onSubmit={save}>
         <label>تاريخ التقسيم<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
         <h4>القطع الجديدة</h4>
         {parts.map((p, i) => (
           <div className="party-row" key={i}>
             <input type="number" placeholder="رقم القطعة" value={p.number} onChange={e => upd(i, 'number', e.target.value)} required />
-            <input type="number" step="any" min="0" placeholder="المساحة (فدان)" value={p.area} onChange={e => upd(i, 'area', e.target.value)} required />
+            <AreaInput value={p.area} compact onChange={v => upd(i, 'area', v)} />
             <OwnerPicker value={p.owner} onChange={v => upd(i, 'owner', v)} />
             {parts.length > 2 && <button type="button" className="ghost small" onClick={() => setParts(parts.filter((_, j) => j !== i))}>حذف</button>}
           </div>
         ))}
-        <button type="button" className="ghost small" onClick={() => setParts([...parts, { number: '', area: '', owner: null }])}>+ قطعة أخرى</button>
-        <p className="muted small">المجموع: {total} من {parcel.area_feddan} فدان. المالك لكل قطعة اختياري.</p>
+        <button type="button" className="ghost small" onClick={() => setParts([...parts, { number: '', area: null, owner: null }])}>+ قطعة أخرى</button>
+        <p className={'small ' + (total === parcelSahm ? 'ok-text' : 'muted')}>المجموع: {fmtSahm(total)} من {fmtSahm(parcelSahm)}. المالك لكل قطعة اختياري.</p>
         {error && <div className="error">{error}</div>}
         <div className="row end"><button disabled={busy}>{busy ? 'جارِ الحفظ…' : 'تنفيذ التقسيم'}</button></div>
       </form>
